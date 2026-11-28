@@ -1,108 +1,99 @@
 // ==UserScript==
 // @name         Projeto Retrabalho
 // @namespace    https://erp.osirnet.com.br/
-// @version      1.10.0
-// @description  Botão para registrar retrabalhos no ERP Osirnet
+// @version      2.0.0
+// @description  Registrar retrabalhos no ERP Osirnet (Técnico x Relacionamento)
 // @author       Alisson Guerreiro
 // @match        https://erp.osirnet.com.br/ui/*
 // @match        https://erp.osirnet.com.br/attendance*
-// @grant        GM_addStyle
+// @grant        none
 // @run-at       document-idle
 // @downloadURL  https://raw.githubusercontent.com/AlissonGuerreiro/meus-scripts/main/projeto-retrabalho.user.js
 // @updateURL    https://raw.githubusercontent.com/AlissonGuerreiro/meus-scripts/main/projeto-retrabalho.user.js
 // ==/UserScript==
 
+/*
+  VERSÃO OFICIAL 2.0.0 (28/11/2026) — grava na planilha OFICIAL (Técnico x Relacionamento).
+  Atualiza sozinho pelo GitHub (arquivo separado do oficial: não pega a versão oficial).
+  Não deixe ligado junto com o "Projeto Retrabalho" oficial (os dois criariam botão).
+
+  O QUE MUDOU NA 2.0
+  - A lista de tipos vem do SERVIDOR (não fica mais diferente da planilha).
+    Tipos agrupados em "Retrabalho Técnico" e "Retrabalho Relacionamento".
+  - Novo campo TÉCNICO (vem do ERP: quem fez o atendimento em campo).
+  - Cliente e técnico vêm pela API do ERP (usa o que o Assistente de Chamado já
+    captura). Se o Assistente não estiver ligado, cai no jeito antigo (tela).
+  - O Assistente pode abrir este formulário JÁ PREENCHIDO
+    (evento "osir:registrar-retrabalho").
+  - Aviso de "já enviado" agora é por PROTOCOLO + TIPO.
+  - Mais leve: confere a tela a cada 2 s e nas mudanças (antes era 0,75 s + mudanças).
+  - @grant none (antes GM_addStyle): roda na página, conversa direto com o Assistente.
+  - PENDÊNCIA AUTOMÁTICA: quando o Assistente avisa que uma pendência foi criada
+    (evento "osir:registrar-retrabalho-auto"), grava DIRETO na planilha, sem formulário.
+    O servidor não grava a mesma pendência duas vezes (coluna P).
+    Se faltar algum dado obrigatório, abre o formulário preenchido.
+  - teste.10: tipos de terceira renomeados para "Chip COP" / "Wifi-Pro COP" (Relacionamento).
+    Na planilha OFICIAL eles vão como "Chip" / "Wifi-Pro" (ela não conhece os novos).
+*/
+
 (function () {
   'use strict';
 
-  // ============================================================
-  // 0. GUARDA: só rodar na PÁGINA PAI
-  // ============================================================
   if (window.top !== window.self) return;
 
   // ============================================================
   // 1. CONFIGURAÇÃO
   // ============================================================
-  const API_URL = 'https://script.google.com/macros/s/AKfycbwbzUOFp8iZkM1Rq04LPnEPWiL3_ixgZAP4N3Ugs-FLOG22FIoiYB1P2vbxe5TzjjU1uQ/exec';
+  const API_URL = 'https://script.google.com/macros/s/AKfycbwbzUOFp8iZkM1Rq04LPnEPWiL3_ixgZAP4N3Ugs-FLOG22FIoiYB1P2vbxe5TzjjU1uQ/exec';   // planilha OFICIAL
   const API_TOKEN = 'ddc8394b-7d80-489e-8ba1-c665d78ded3b';
+  const VERSAO_SCRIPT = '2.0.0';
 
-  const VERSAO_SCRIPT = '1.10.0';
-
-  // A ordem aqui tem que ser a MESMA do Code.gs → TIPOS_VALIDOS
-  const TIPOS_RETRABALHO = [
-    'Provisionamento',
-    'Etiqueta',
-    'Suporte',
-    'Instalação',
-    'Material/Equipamento',
-    'Sinal',
-    'Chip',
-    'Wifi-Pro',
-    'Técnico',
-    'Terceiros',
-    'Outros'
-  ];
-
-  // Explicação de cada tipo (aparece no formulário).
-  // O nome (entre aspas, à esquerda) tem que ser IGUAL ao da lista acima.
-  const DESCRICOES_TIPOS = {
-    'Provisionamento': 'O técnico provisionou, mas desprovisionou ao sair. Ou, no encerramento, ainda faltava provisionar.',
-    'Etiqueta': 'Etiquetas abertas erradas, ou abertas para contratos que não têm conexão.',
-    'Suporte': 'Suporte abriu OS sem necessidade (ex.: cliente com bloqueio) ou deletou equipamento para arrumar LOS, etc.',
-    'Instalação': 'Algo identificado na instalação que ficou fora do padrão.',
-    'Material/Equipamento': 'Equipamento ou material que não foi alocado.',
-    'Sinal': 'Todos os casos em que o sinal ficou fora do padrão no encerramento.',
-    'Chip': 'Técnico da casa que não levou o chip, ou não levou a quantidade correta para o cliente.',
-    'Wifi-Pro': 'O técnico fez toda a instalação, mas não fez o mesh.',
-    'Técnico': 'Técnico com dificuldade em realizar algum procedimento básico.',
-    'Terceiros': 'Qualquer problema gerado pela terceirizada.',
-    'Outros': 'Todo o resto.'
-  };
-
-  // Mesmos limites do servidor (Code.gs → LIMITES). Se mudar lá, mude aqui.
-  const LIMITES = {
-    cliente:   120,
-    protocolo:  30,
-    categoria: 120,
-    relato:   2000,
-    usuario:   120
-  };
-
-  // Tempo máximo esperando o servidor responder
-  const TIMEOUT_ENVIO_MS = 20000;
-
-  const NAVBAR_ID = 'navbar-menu-buttons';
-
-  // Distância (px) entre o botão e a borda esquerda do stepper
-  const DISTANCIA_DO_STEPPER = 300;
-
-  // ============================================================
-  // 1.1 DETECÇÃO DE MODO
-  // ============================================================
-  function detectarModo() {
-    if (location.pathname.startsWith('/attendance')) return 'attendance';
-    if (location.pathname.startsWith('/ui/')) return 'ui';
-    return 'desconhecido';
+  // ===== ESPELHO NA PLANILHA OFICIAL (até o dia 30) =====
+  // Cada registro feito pelo formulário vai para a planilha de TESTE (completa, colunas L–P)
+  // E TAMBÉM para a OFICIAL (A–K, igual ao script antigo) -> os indicadores atuais continuam.
+  // A oficial ignora os campos novos. No dia 1, isto sai (o script oficial vira este).
+  const ESPELHAR_OFICIAL = false;   // 2.0.0: o script oficial grava direto na oficial (espelho desligado)
+  const API_URL_OFICIAL = 'https://script.google.com/macros/s/AKfycbwbzUOFp8iZkM1Rq04LPnEPWiL3_ixgZAP4N3Ugs-FLOG22FIoiYB1P2vbxe5TzjjU1uQ/exec';
+  // Pendência (gravada sozinha ou pelo 📝 do cartão) não entra na oficial
+  // (hoje pendência não conta no indicador).
+  // Mude para true se a gestão quiser que conte já.
+  const ESPELHAR_PENDENCIA_AUTO = false;
+  // A planilha OFICIAL (v1) não conhece os tipos novos: recusaria o registro.
+  // Para ela vai o nome antigo (os indicadores de lá seguem como hoje).
+  const TIPO_PARA_OFICIAL = { 'Chip COP': 'Chip', 'Wifi-Pro COP': 'Wifi-Pro', 'Chip Terceira': 'Chip', 'Wifi-Pro Terceira': 'Wifi-Pro' };
+  function payloadOficial(p) {
+    return TIPO_PARA_OFICIAL[p.tipo] ? Object.assign({}, p, { tipo: TIPO_PARA_OFICIAL[p.tipo] }) : p;
   }
 
-  // ============================================================
-  // 2. SELETORES DE CAPTURA
-  // ============================================================
-  const SELETORES = {
-    usuario: [
-      { tipo: 'atributo', sel: 'p.username[aria-label]', attr: 'aria-label' },
-      { tipo: 'rotuloIrmaoP', rotulo: 'Atendente' }
-    ],
-    protocolo: [{ tipo: 'rotuloIrmaoLink', rotulo: 'Protocolo' }],
-    cliente:   [{ tipo: 'rotuloIrmaoLink', rotulo: 'Cliente' }],
-    categoria: [
-      { tipo: 'value', sel: '#serviceCategoryId1' },
-      { tipo: 'value', sel: 'input[name="serviceCategoryId1"]' }
-    ]
-  };
+  // Usada só se o servidor não responder E não houver lista guardada.
+  // A lista oficial fica no Code.gs (TIPOS).
+  const TIPOS_RESERVA = [
+    { nome: 'Provisionamento',      resp: 'Técnico', desc: 'O técnico provisionou, mas desprovisionou ao sair. Ou, no encerramento, ainda faltava provisionar.' },
+    { nome: 'Instalação',           resp: 'Técnico', desc: 'Algo da instalação fora do padrão (inclui falta de fotos, conforme o relato).' },
+    { nome: 'Sinal',                resp: 'Técnico', desc: 'Sinal fora do padrão no encerramento (-13 a -25 dBm).' },
+    { nome: 'Material/Equipamento', resp: 'Técnico', desc: 'Equipamento ou material não alocado, alocado errado, ou antigo não removido da carga.' },
+    { nome: 'Chip',                 resp: 'Técnico', desc: 'Técnico não levou o chip, ou não levou a quantidade correta.' },
+    { nome: 'Wifi-Pro',             resp: 'Técnico', desc: 'O técnico fez a instalação, mas não fez o mesh.' },
+    { nome: 'Técnico',              resp: 'Técnico', desc: 'Técnico com dificuldade em algum procedimento básico.' },
+    { nome: 'Terceiros',            resp: 'Técnico', desc: 'Problema gerado pela terceirizada.' },
+    { nome: 'Suporte',              resp: 'Relacionamento', desc: 'Suporte abriu OS sem necessidade (ex.: cliente com bloqueio) ou deletou equipamento para arrumar LOS, etc.' },
+    { nome: 'Chip COP',             resp: 'Relacionamento', desc: 'OS com chip Osirmóvel foi agendada e enviada para terceirizada (que não leva chip). Culpa de quem agendou/encaminhou.' },
+    { nome: 'Wifi-Pro COP',         resp: 'Relacionamento', desc: 'OS com Wi-Fi Pro / Enterprise foi agendada e enviada para terceirizada (que não faz). Culpa de quem agendou/encaminhou.' },
+    { nome: 'Etiqueta',             resp: 'Relacionamento', desc: 'Etiquetas abertas erradas, ou para contratos sem conexão.' }
+  ];
+
+  const LIMITES_RESERVA = { cliente: 120, protocolo: 30, categoria: 120, relato: 2000, usuario: 120, tecnico: 120 };
+
+  const TIMEOUT_ENVIO_MS = 20000;
+  const CICLO_MS = 2000;
+  const NAVBAR_ID = 'navbar-menu-buttons';
+  const DISTANCIA_DO_STEPPER = 300;
+
+  const CHAVE_CONFIG = 'rt_config_v2';           // localStorage: lista de tipos guardada
+  const CHAVE_ENVIADOS = 'rt_enviados_v2';       // sessionStorage: protocolo|tipo já enviados
 
   // ============================================================
-  // 3. UTILITÁRIOS
+  // 2. UTILITÁRIOS
   // ============================================================
   function logar(...args) {
     console.log('%c[Retrabalho]', 'color:#1c2064;font-weight:bold;', ...args);
@@ -111,139 +102,216 @@
   function agora() {
     const d = new Date();
     const pad = (n) => String(n).padStart(2, '0');
-    return (
-      `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ` +
-      `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-    );
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ` +
+      `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   }
 
   function escaparHtml(s) {
-    return String(s || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  // Protocolos já enviados nesta aba (evita registro duplicado por engano)
-  const CHAVE_ENVIADOS = 'rt_protocolos_enviados';
-
-  function jaEnviouProtocolo(protocolo) {
-    try {
-      const lista = JSON.parse(sessionStorage.getItem(CHAVE_ENVIADOS) || '[]');
-      return lista.indexOf(protocolo) !== -1;
-    } catch (e) {
-      return false;
-    }
+  function textoDeHtml(html) {
+    const div = document.createElement('div');
+    div.innerHTML = String(html || '').replace(/<\/p>|<br\s*\/?>/gi, '\n');
+    return (div.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
   }
 
-  function marcarProtocoloEnviado(protocolo) {
+  function detectarModo() {
+    if (location.pathname.startsWith('/attendance')) return 'attendance';
+    if (location.pathname.startsWith('/ui/')) return 'ui';
+    return 'desconhecido';
+  }
+
+  // ---- já enviado (protocolo + tipo) ----
+  function chaveEnvio(protocolo, tipo) { return protocolo + '|' + tipo; }
+
+  function jaEnviou(protocolo, tipo) {
     try {
-      const lista = JSON.parse(sessionStorage.getItem(CHAVE_ENVIADOS) || '[]');
-      if (lista.indexOf(protocolo) === -1) lista.push(protocolo);
-      sessionStorage.setItem(CHAVE_ENVIADOS, JSON.stringify(lista));
-    } catch (e) {}
+      return JSON.parse(sessionStorage.getItem(CHAVE_ENVIADOS) || '[]').indexOf(chaveEnvio(protocolo, tipo)) !== -1;
+    } catch (e) { return false; }
+  }
+
+  function marcarEnviado(protocolo, tipo) {
+    try {
+      const l = JSON.parse(sessionStorage.getItem(CHAVE_ENVIADOS) || '[]');
+      const k = chaveEnvio(protocolo, tipo);
+      if (l.indexOf(k) === -1) l.push(k);
+      sessionStorage.setItem(CHAVE_ENVIADOS, JSON.stringify(l));
+    } catch (e) { /* ignora */ }
   }
 
   // ============================================================
-  // 4. COLETA DE DOCUMENTOS
+  // 3. CONFIGURAÇÃO VINDA DO SERVIDOR (lista de tipos)
+  // ============================================================
+  let CONFIG = carregarConfigGuardada();
+
+  function carregarConfigGuardada() {
+    try {
+      const c = JSON.parse(localStorage.getItem(CHAVE_CONFIG) || 'null');
+      if (c && Array.isArray(c.tipos) && c.tipos.length) return c;
+    } catch (e) { /* ignora */ }
+    return { tipos: TIPOS_RESERVA, limites: LIMITES_RESERVA, origem: 'reserva' };
+  }
+
+  function atualizarConfig() {
+    fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ token: API_TOKEN, acao: 'config' })
+    })
+      .then(r => r.json())
+      .then(resp => {
+        if (resp && resp.success && resp.config && Array.isArray(resp.config.tipos) && resp.config.tipos.length) {
+          CONFIG = { tipos: resp.config.tipos, limites: Object.assign({}, LIMITES_RESERVA, resp.config.limites || {}), origem: 'servidor' };
+          try { localStorage.setItem(CHAVE_CONFIG, JSON.stringify(CONFIG)); } catch (e) { /* ignora */ }
+          logar('Tipos atualizados do servidor:', CONFIG.tipos.map(t => t.nome).join(', '));
+        }
+      })
+      .catch(e => logar('Não consegui buscar os tipos (usando os guardados):', e));
+  }
+
+  function lim(campo) { return (CONFIG.limites && CONFIG.limites[campo]) || LIMITES_RESERVA[campo] || 200; }
+  function descDoTipo(nome) { const t = CONFIG.tipos.find(x => x.nome === nome); return t ? t.desc : ''; }
+
+  // ============================================================
+  // 4. DOCUMENTOS (página + iframes)
   // ============================================================
   function coletarDocumentos() {
     const docs = [document];
-    const visitados = new Set([document]);
-
-    function varrer(doc) {
-      let iframes;
-      try { iframes = doc.querySelectorAll('iframe'); } catch { return; }
-      iframes.forEach((ifr) => {
+    const vistos = new Set([document]);
+    (function varrer(doc) {
+      let ifr;
+      try { ifr = doc.querySelectorAll('iframe'); } catch (e) { return; }
+      ifr.forEach(f => {
         try {
-          const d = ifr.contentDocument;
-          if (d && !visitados.has(d)) {
-            visitados.add(d);
-            docs.push(d);
-            varrer(d);
-          }
-        } catch (e) {}
+          const d = f.contentDocument;
+          if (d && !vistos.has(d)) { vistos.add(d); docs.push(d); varrer(d); }
+        } catch (e) { /* outro site */ }
       });
-    }
-    varrer(document);
+    })(document);
     return docs;
   }
 
-  // ============================================================
-  // 5. CAPTURA
-  // ============================================================
-  function capturarEmDoc(doc, regras) {
-    for (const regra of regras) {
+  // Iframe do cliente que está NA TELA (ignora abas escondidas)
+  function iframeNaTela() {
+    for (const f of document.querySelectorAll('iframe')) {
       try {
-        let valor = '';
+        if (f.offsetParent === null) continue;
+        if (/customer-attendance\/\d+/i.test(String(f.contentWindow.location.hash))) return f;
+      } catch (e) { /* ignora */ }
+    }
+    return null;
+  }
 
-        if (regra.tipo === 'atributo') {
-          const el = doc.querySelector(regra.sel);
-          if (el) valor = (el.getAttribute(regra.attr) || '').trim();
+  function docNaTela() {
+    const f = iframeNaTela();
+    try { return f ? f.contentDocument : document; } catch (e) { return document; }
+  }
 
-        } else if (regra.tipo === 'value') {
-          const el = doc.querySelector(regra.sel);
-          if (el && typeof el.value === 'string') valor = el.value.trim();
+  // ============================================================
+  // 5. CAPTURA PELA TELA (reserva, igual à 1.x)
+  // ============================================================
+  function capturarRotuloLink(doc, rotulo) {
+    for (const sp of doc.querySelectorAll('span.MuiTypography-root')) {
+      if (sp.textContent.trim() !== rotulo || sp.offsetParent === null) continue;
+      const a = sp.nextElementSibling;
+      if (a && a.tagName === 'A' && a.textContent.trim()) return a.textContent.trim();
+    }
+    return '';
+  }
 
-        } else if (regra.tipo === 'rotuloIrmaoLink') {
-          const spans = doc.querySelectorAll('span.MuiTypography-root');
-          for (const sp of spans) {
-            if (sp.textContent.trim() !== regra.rotulo) continue;
-            if (sp.offsetParent === null) continue;
-            const a = sp.nextElementSibling;
-            if (a && a.tagName === 'A') {
-              const txt = (a.textContent || '').trim();
-              if (txt) { valor = txt; break; }
-            }
-          }
-
-        } else if (regra.tipo === 'rotuloIrmaoP') {
-          const ps = doc.querySelectorAll('p.MuiTypography-root');
-          for (const pRotulo of ps) {
-            if (pRotulo.textContent.trim() !== regra.rotulo) continue;
-            if (pRotulo.offsetParent === null) continue;
-            const paiRotulo = pRotulo.parentElement;
-            if (!paiRotulo) continue;
-            const container = paiRotulo.parentElement;
-            if (!container) continue;
-            const candidatos = container.querySelectorAll('p.MuiTypography-root.MuiTypography-body1.MuiTypography-colorPrimary');
-            for (const pValor of candidatos) {
-              const txt = (pValor.textContent || '').trim();
-              if (txt && txt !== regra.rotulo) { valor = txt; break; }
-            }
-            if (valor) break;
+  function capturarUsuario() {
+    for (const doc of coletarDocumentos()) {
+      try {
+        const el = doc.querySelector('p.username[aria-label]');
+        if (el && el.getAttribute('aria-label').trim()) return el.getAttribute('aria-label').trim();
+        for (const p of doc.querySelectorAll('p.MuiTypography-root')) {
+          if (p.textContent.trim() !== 'Atendente' || p.offsetParent === null) continue;
+          const cont = p.parentElement && p.parentElement.parentElement;
+          if (!cont) continue;
+          for (const v of cont.querySelectorAll('p.MuiTypography-root.MuiTypography-body1.MuiTypography-colorPrimary')) {
+            const t = v.textContent.trim();
+            if (t && t !== 'Atendente') return t;
           }
         }
-
-        if (valor) return valor;
-      } catch (e) {}
+      } catch (e) { /* ignora */ }
     }
     return '';
   }
 
-  function capturar(regras) {
-    for (const doc of coletarDocumentos()) {
-      const v = capturarEmDoc(doc, regras);
-      if (v) return v;
-    }
-    return '';
-  }
-
-  function capturarTudo() {
-    const dados = {
-      usuario:   capturar(SELETORES.usuario),
-      protocolo: capturar(SELETORES.protocolo),
-      cliente:   capturar(SELETORES.cliente),
-      categoria: capturar(SELETORES.categoria)
+  function capturarTela() {
+    const doc = docNaTela();
+    const docs = [doc].concat(coletarDocumentos().filter(d => d !== doc));
+    const pegar = fn => { for (const d of docs) { try { const v = fn(d); if (v) return v; } catch (e) { /* ignora */ } } return ''; };
+    const f = iframeNaTela();
+    let protocolo = '';
+    try { protocolo = (String(f && f.contentWindow.location.hash).match(/customer-attendance\/(\d+)/i) || [])[1] || ''; } catch (e) { /* ignora */ }
+    return {
+      usuario:   capturarUsuario(),
+      protocolo: protocolo || pegar(d => capturarRotuloLink(d, 'Protocolo')),
+      cliente:   pegar(d => capturarRotuloLink(d, 'Cliente')),
+      categoria: pegar(d => { const el = d.querySelector('#serviceCategoryId1') || d.querySelector('input[name="serviceCategoryId1"]'); return el ? el.value.trim() : ''; })
     };
-    logar('Capturado:', dados);
-    return dados;
   }
 
   // ============================================================
-  // 6. CSS
+  // 6. CAPTURA PELA API DO ERP (usa o que o Assistente guardou)
+  // ============================================================
+  function apiDoAssistente() {
+    const c = window.__OSIR_API;
+    return (c && c.apiBase && c.headers) ? c : null;
+  }
+
+  async function getApi(caminho) {
+    const c = apiDoAssistente();
+    if (!c) throw new Error('sem API');
+    const r = await fetch(c.apiBase + caminho, { headers: c.headers, __osirProprio: true });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (!j || !j.success) throw new Error('resposta sem sucesso');
+    return j.response;
+  }
+
+  // Técnico = quem ENCAMINHOU a OS para o COP Encerramentos (com ou sem GPS).
+  // Reserva: o atendimento mais recente com GPS.
+  // Time sem "CCO" = terceirizada: o nome vai como "Fulano (ARCA TELECOM)".
+  function acharTecnico(reports) {
+    const lista = (reports || []).filter(r => r && r.person);
+    const recente = (a, b) => String(b.finalDate || b.beginningDate).localeCompare(String(a.finalDate || a.beginningDate));
+    let v = lista.filter(r => r.destinationTeam && /cop encerramento/i.test(r.destinationTeam.name || '') && r.team && !/cop encerramento/i.test(r.team.name || '')).sort(recente)[0];
+    if (!v) v = lista.filter(r => r.beginningGeopositionLatitude != null).sort(recente)[0];
+    if (!v) return null;
+    const time = (v.team && v.team.name) || '';
+    const empresa = time && !/^\s*CCO\b/i.test(time) ? time.replace(/^\s*COP\s+/i, '').trim() : '';
+    return { nome: v.person.name + (empresa ? ' (' + empresa + ')' : ''), relato: textoDeHtml(v.description) };
+  }
+
+  // Devolve { cliente, tecnico, relatoTecnico, os } ou campos vazios
+  async function capturarApi(protocolo) {
+    const out = { cliente: '', tecnico: '', relatoTecnico: '', os: '' };
+    const c = apiDoAssistente();
+    if (!c || !protocolo) return out;
+    const os = c.mapaOS && c.mapaOS[protocolo];
+    if (!os) return out;
+    out.os = String(os);
+    const [info, rep] = await Promise.allSettled([
+      getApi('/api/v1/ServiceDesk/AssignmentIncidents/GetSolicitationInformations?assignmentId=' + encodeURIComponent(os)),
+      getApi('/api/v1/Projects/Attendance/GetAssignmetReports?assignmentId=' + encodeURIComponent(os))
+    ]);
+    if (info.status === 'fulfilled' && info.value && info.value.client) {
+      out.cliente = info.value.client.name2 || info.value.client.name || '';
+    }
+    if (rep.status === 'fulfilled' && rep.value) {
+      const t = acharTecnico(rep.value.reports);
+      if (t) { out.tecnico = t.nome; out.relatoTecnico = t.relato; }
+    }
+    return out;
+  }
+
+  // ============================================================
+  // 7. CSS
   // ============================================================
   const CSS = `
     #rt-btn-flutuante {
@@ -412,53 +480,49 @@
     #rt-toast.rt-ok { background: #2e7d32; }
     #rt-toast.rt-info { background: #1c2064; }
     #rt-toast.rt-erro { background: #c62828; }
+    .rt-row-3 { grid-template-columns: 1fr 1fr; }
+    .rt-resp { display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:99px; margin-left:6px; vertical-align:middle; }
+    .rt-resp-tec { background:#e3f2fd; color:#0d47a1; }
+    .rt-resp-sup { background:#f3e5f5; color:#4a148c; }
+    .rt-sugestao { font-size:12px; background:#e8f5e9; color:#1b5e20; border-left:3px solid #43a047; border-radius:4px; padding:8px 10px; }
+    .rt-carregando { font-size:11px; color:#888; margin-top:3px; }
   `;
 
+  function instalarCss() {
+    if (document.getElementById('rt-css')) return;
+    const st = document.createElement('style');
+    st.id = 'rt-css';
+    st.textContent = CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
   // ============================================================
-  // 7. CONTROLE DE EXIBIÇÃO
+  // 8. BOTÃO (igual à 1.x)
   // ============================================================
   function elementoEstaAtivo(el) {
-    if (!el || !el.isConnected) return false;
-    if (el.hidden) return false;
-    if (el.getAttribute('aria-hidden') === 'true') return false;
-
+    if (!el || !el.isConnected || el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
     try {
-      const win = el.ownerDocument.defaultView;
-      if (!win) return false;
-      const estilo = win.getComputedStyle(el);
-      if (estilo.display === 'none') return false;
-      if (estilo.visibility === 'hidden' || estilo.visibility === 'collapse') return false;
-      if (Number.parseFloat(estilo.opacity || '1') === 0) return false;
-      if (el.getClientRects().length === 0) return false;
-      return true;
-    } catch (e) {
-      return false;
-    }
+      const est = el.ownerDocument.defaultView.getComputedStyle(el);
+      if (est.display === 'none' || est.visibility === 'hidden' || est.visibility === 'collapse') return false;
+      if (parseFloat(est.opacity || '1') === 0) return false;
+      return el.getClientRects().length > 0;
+    } catch (e) { return false; }
   }
 
   function possuiPresentationAtiva() {
     for (const doc of coletarDocumentos()) {
       try {
-        const presentations = doc.querySelectorAll('div[role="presentation"]');
-        for (const el of presentations) {
-          if (elementoEstaAtivo(el)) return true;
-        }
-      } catch (e) {}
+        for (const el of doc.querySelectorAll('div[role="presentation"]')) if (elementoEstaAtivo(el)) return true;
+      } catch (e) { /* ignora */ }
     }
     return false;
   }
 
   function removerBotao() {
-    const btn = document.getElementById('rt-btn-flutuante');
-    if (btn) {
-      btn.remove();
-      logar('Botão removido');
-    }
+    const b = document.getElementById('rt-btn-flutuante');
+    if (b) b.remove();
   }
 
-  // ============================================================
-  // 8. CRIAÇÃO DO BOTÃO
-  // ============================================================
   function criarBotao() {
     let btn = document.getElementById('rt-btn-flutuante');
     if (!btn) {
@@ -466,298 +530,282 @@
       btn.id = 'rt-btn-flutuante';
       btn.type = 'button';
       btn.innerHTML = `
-        <svg class="rt-btn-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+        <svg class="rt-btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M12 20h9" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span>Registrar Retrabalho</span>
-      `;
-      btn.addEventListener('click', abrirModal);
+        <span>Registrar Retrabalho</span>`;
+      btn.addEventListener('click', () => abrirModal());
     }
     return btn;
   }
 
-  // ============================================================
-  // 9. MODO UI (ERP antigo): injetar na navbar
-  // ============================================================
   function injetarNaNavbar() {
-    if (!possuiPresentationAtiva()) {
-      removerBotao();
-      return false;
-    }
-
     const navbar = document.getElementById(NAVBAR_ID);
-    if (!navbar) {
-      removerBotao();
-      return false;
-    }
-
+    if (!possuiPresentationAtiva() || !navbar) { removerBotao(); return false; }
     const btn = criarBotao();
     btn.classList.add('rt-modo-navbar');
-
-    if (btn.parentElement === navbar) return true;
-
-    navbar.insertBefore(btn, navbar.firstChild);
-    logar('Botão injetado na navbar (modo ui)');
+    if (btn.parentElement !== navbar) navbar.insertBefore(btn, navbar.firstChild);
     return true;
   }
 
-  // ============================================================
-  // 10. MODO ATTENDANCE: botão flutuante à esquerda do stepper
-  // ============================================================
   function acharStepper() {
     for (const doc of coletarDocumentos()) {
       try {
-        const spans = doc.querySelectorAll('span');
-        for (const sp of spans) {
-          if (sp.textContent.trim() === 'Dados Iniciais' && sp.offsetParent !== null) {
-            let el = sp;
-            while (el && !(el.classList && el.classList.contains('MuiStepper-root'))) {
-              el = el.parentElement;
-            }
-            if (el) return el;
-          }
+        for (const sp of doc.querySelectorAll('span')) {
+          if (sp.textContent.trim() !== 'Dados Iniciais' || sp.offsetParent === null) continue;
+          let el = sp;
+          while (el && !(el.classList && el.classList.contains('MuiStepper-root'))) el = el.parentElement;
+          if (el) return el;
         }
-      } catch (e) {}
+      } catch (e) { /* ignora */ }
     }
     return null;
   }
 
   function posicionarBotaoFlutuante() {
     const btn = document.getElementById('rt-btn-flutuante');
-    // Sem botão, ou botão na navbar (modo ui): não mexe na posição
     if (!btn || btn.classList.contains('rt-modo-navbar')) return;
-
     const stepper = acharStepper();
     if (!stepper) return;
-
-    const rectStepper = stepper.getBoundingClientRect();
-    const alturaBotao = btn.offsetHeight || 40;
-    const larguraBotao = btn.offsetWidth || 160;
-
-    const topo = rectStepper.top + (rectStepper.height - alturaBotao) / 2;
-    let esquerda = rectStepper.left - larguraBotao - DISTANCIA_DO_STEPPER;
-
-    if (esquerda < 8) esquerda = 8;
-
+    const r = stepper.getBoundingClientRect();
+    const h = btn.offsetHeight || 40, w = btn.offsetWidth || 160;
     btn.style.position = 'fixed';
-    btn.style.top = topo + 'px';
-    btn.style.left = esquerda + 'px';
+    btn.style.top = (r.top + (r.height - h) / 2) + 'px';
+    btn.style.left = Math.max(8, r.left - w - DISTANCIA_DO_STEPPER) + 'px';
     btn.style.right = 'auto';
     btn.style.bottom = 'auto';
   }
 
   function injetarNaBarraAtendimento() {
-    const stepper = acharStepper();
-    if (!stepper) {
-      removerBotao();
-      return false;
-    }
-
+    if (!acharStepper()) { removerBotao(); return false; }
     const btn = criarBotao();
     btn.classList.remove('rt-modo-navbar');
-
-    // Sempre anexa ao body (para position:fixed funcionar corretamente)
-    if (btn.parentElement !== document.body) {
-      document.body.appendChild(btn);
-      logar('Botão posicionado à esquerda do stepper (modo attendance)');
-    }
-
-    // Posiciona após o próximo frame para garantir que o layout está pronto
+    if (btn.parentElement !== document.body) document.body.appendChild(btn);
     requestAnimationFrame(posicionarBotaoFlutuante);
     return true;
   }
 
-  // ============================================================
-  // 11. INJEÇÃO (dispatch por modo)
-  // ============================================================
   function injetar() {
     const modo = detectarModo();
-
     if (modo === 'ui') return injetarNaNavbar();
     if (modo === 'attendance') return injetarNaBarraAtendimento();
-
     removerBotao();
     return false;
   }
 
   // ============================================================
-  // 12. MODAL
+  // 9. MODAL
   // ============================================================
-  function abrirModal() {
-    if (document.getElementById('rt-overlay')) return;
+  function opcoesTipos(selecionado) {
+    const relac = r => r === 'Relacionamento' || r === 'Suporte';   // 'Suporte' = nome antigo
+    const grupo = resp => CONFIG.tipos.filter(t => resp === 'Relacionamento' ? relac(t.resp) : t.resp === resp)
+      .map(t => `<option value="${escaparHtml(t.nome)}" title="${escaparHtml(t.desc)}"${t.nome === selecionado ? ' selected' : ''}>${escaparHtml(t.nome)}</option>`).join('');
+    const outros = CONFIG.tipos.filter(t => t.resp !== 'Técnico' && !relac(t.resp));
+    return `<option value="">Selecione...</option>
+      <optgroup label="Retrabalho Técnico">${grupo('Técnico')}</optgroup>
+      <optgroup label="Retrabalho Relacionamento">${grupo('Relacionamento')}</optgroup>` +
+      (outros.length ? `<optgroup label="Outros">${outros.map(t => `<option value="${escaparHtml(t.nome)}">${escaparHtml(t.nome)}</option>`).join('')}</optgroup>` : '');
+  }
 
-    const capturado = capturarTudo();
+  function respDoTipo(nome) {
+    const t = CONFIG.tipos.find(x => x.nome === nome);
+    return t ? (t.resp === 'Suporte' ? 'Relacionamento' : t.resp) : '';
+  }
+
+  function campoFalha(id, temValor, aviso) {
+    const f = document.querySelector(`#rt-modal [data-campo="${id}"]`);
+    if (!f) return;
+    f.classList.toggle('rt-falha', !temValor);
+    const a = f.querySelector('.rt-aviso');
+    if (a) a.style.display = temValor ? 'none' : '';
+    if (!temValor && a && aviso) a.textContent = aviso;
+  }
+
+  /**
+   * prefill (opcional), vindo do Assistente:
+   *   { tipo, relato, sugestao: 'aviso'|'regra', motivo }
+   */
+  function abrirModal(prefill) {
+    if (document.getElementById('rt-overlay')) return;
+    prefill = prefill || {};
+
+    const cap = capturarTela();
     const modo = detectarModo();
-    const usuarioEhReadonly = capturado.usuario && modo === 'ui';
+    const usuarioReadonly = cap.usuario && modo === 'ui';
 
     const overlay = document.createElement('div');
     overlay.id = 'rt-overlay';
-
     const modal = document.createElement('div');
     modal.id = 'rt-modal';
+    modal.dataset.sugestao = prefill.sugestao || 'manual';
+    modal.dataset.os = '';
+    modal.dataset.pendencia = /^\d+$/.test(String(prefill.pendencia || '')) ? String(prefill.pendencia) : '';
+
+    const tipoIni = prefill.tipo && respDoTipo(prefill.tipo) ? prefill.tipo : '';
+    const relatoIni = String(prefill.relato || '').slice(0, lim('relato'));
 
     modal.innerHTML = `
       <div class="rt-header">
-        <h2>Registrar Retrabalho</h2>
+        <h2>Registrar Retrabalho </h2>
         <button class="rt-close" type="button" aria-label="Fechar">✕</button>
       </div>
-
       <div class="rt-body">
+        ${prefill.motivo ? `<div class="rt-sugestao">💡 Sugestão do Assistente: ${escaparHtml(prefill.motivo)}<br><small>Confira os dados antes de enviar.</small></div>` : ''}
         <div class="rt-row rt-row-2">
-          <div class="rt-field ${capturado.protocolo ? '' : 'rt-falha'}" data-campo="protocolo">
+          <div class="rt-field" data-campo="protocolo">
             <label for="rt-protocolo">Protocolo *</label>
-            <input id="rt-protocolo" type="text" maxlength="${LIMITES.protocolo}" value="${escaparHtml(capturado.protocolo)}" placeholder="Digite o protocolo">
-            ${capturado.protocolo ? '' : '<div class="rt-aviso">⚠ Não capturado — preencha manualmente</div>'}
+            <input id="rt-protocolo" type="text" maxlength="${lim('protocolo')}" value="${escaparHtml(cap.protocolo)}" placeholder="Digite o protocolo">
+            <div class="rt-aviso">⚠ Não capturado — preencha manualmente</div>
           </div>
-          <div class="rt-field ${capturado.categoria ? '' : 'rt-falha'}" data-campo="categoria">
+          <div class="rt-field" data-campo="categoria">
             <label for="rt-categoria">Categoria ERP</label>
-            <input id="rt-categoria" type="text" maxlength="${LIMITES.categoria}" value="${escaparHtml(capturado.categoria)}" placeholder="Ex.: Fibra - Manutenção">
-            ${capturado.categoria ? '' : '<div class="rt-aviso">⚠ Não capturado — preencha se aplicável</div>'}
+            <input id="rt-categoria" type="text" maxlength="${lim('categoria')}" value="${escaparHtml(cap.categoria)}" placeholder="Ex.: Fibra - Manutenção">
+            <div class="rt-aviso">⚠ Não capturado — preencha se aplicável</div>
           </div>
         </div>
-
-        <div class="rt-field ${capturado.cliente ? '' : 'rt-falha'}" data-campo="cliente">
+        <div class="rt-field" data-campo="cliente">
           <label for="rt-cliente">Cliente *</label>
-          <input id="rt-cliente" type="text" maxlength="${LIMITES.cliente}" value="${escaparHtml(capturado.cliente)}" placeholder="Nome do cliente">
-          ${capturado.cliente ? '' : '<div class="rt-aviso">⚠ Não capturado — preencha manualmente</div>'}
+          <input id="rt-cliente" type="text" maxlength="${lim('cliente')}" value="${escaparHtml(cap.cliente)}" placeholder="Nome do cliente">
+          <div class="rt-aviso">⚠ Não capturado — preencha manualmente</div>
         </div>
-
         <div class="rt-row rt-row-2">
-          <div class="rt-field">
-            <label for="rt-usuario">Atendente</label>
-            <input id="rt-usuario" type="text" maxlength="${LIMITES.usuario}" value="${escaparHtml(capturado.usuario)}" placeholder="Seu nome" ${usuarioEhReadonly ? 'readonly' : ''}>
-            ${capturado.usuario ? '' : '<div class="rt-aviso">⚠ Não capturado — preencha</div>'}
+          <div class="rt-field" data-campo="usuario">
+            <label for="rt-usuario">Atendente (você)</label>
+            <input id="rt-usuario" type="text" maxlength="${lim('usuario')}" value="${escaparHtml(cap.usuario)}" placeholder="Seu nome" ${usuarioReadonly ? 'readonly' : ''}>
+            <div class="rt-aviso">⚠ Não capturado — preencha</div>
           </div>
+          <div class="rt-field" data-campo="tecnico">
+            <label for="rt-tecnico">Técnico da OS</label>
+            <input id="rt-tecnico" type="text" maxlength="${lim('tecnico')}" value="" placeholder="Buscando no ERP...">
+            <div class="rt-carregando" id="rt-tecnico-info">Buscando no ERP...</div>
+          </div>
+        </div>
+        <div class="rt-row rt-row-2">
           <div class="rt-field">
             <label for="rt-datahora">Data/Hora</label>
             <input id="rt-datahora" type="text" value="${escaparHtml(agora())}" readonly>
           </div>
+          <label class="rt-checkbox" for="rt-devolvido" style="align-self:end">
+            <input id="rt-devolvido" type="checkbox">
+            <span>Protocolo foi devolvido?</span>
+          </label>
         </div>
-
-        <label class="rt-checkbox" for="rt-devolvido">
-          <input id="rt-devolvido" type="checkbox">
-          <span>Protocolo foi devolvido?</span>
-        </label>
-
         <div class="rt-field">
-          <label for="rt-tipo">Tipo de retrabalho *</label>
-          <select id="rt-tipo">
-            <option value="">Selecione...</option>
-            ${TIPOS_RETRABALHO.map(t => `<option value="${escaparHtml(t)}" title="${escaparHtml(DESCRICOES_TIPOS[t] || '')}">${escaparHtml(t)}</option>`).join('')}
-          </select>
+          <label for="rt-tipo">Tipo de retrabalho * <span id="rt-resp-tag"></span></label>
+          <select id="rt-tipo">${opcoesTipos(tipoIni)}</select>
           <div class="rt-dica rt-dica-vazia" id="rt-dica-tipo">Escolha um tipo para ver o que ele significa.</div>
           <details class="rt-lista-tipos">
             <summary>Ver o que cada tipo significa</summary>
-            <ul>
-              ${TIPOS_RETRABALHO.map(t => `<li><b>${escaparHtml(t)}</b>: ${escaparHtml(DESCRICOES_TIPOS[t] || '')}</li>`).join('')}
-            </ul>
+            <ul>${CONFIG.tipos.map(t => `<li><b>${escaparHtml(t.nome)}</b> (${escaparHtml(t.resp)}): ${escaparHtml(t.desc)}</li>`).join('')}</ul>
           </details>
         </div>
-
         <div class="rt-field">
           <label for="rt-relato">Relato *</label>
-          <textarea id="rt-relato" maxlength="${LIMITES.relato}" placeholder="Descreva o retrabalho..."></textarea>
-          <div class="rt-contador" id="rt-contador">0 / ${LIMITES.relato}</div>
+          <textarea id="rt-relato" maxlength="${lim('relato')}" placeholder="Descreva o retrabalho...">${escaparHtml(relatoIni)}</textarea>
+          <div class="rt-contador" id="rt-contador">${relatoIni.length} / ${lim('relato')}</div>
         </div>
       </div>
-
       <div class="rt-footer">
         <button class="rt-btn rt-btn-cancelar" type="button">Cancelar</button>
         <button class="rt-btn rt-btn-enviar" type="button">Enviar</button>
-      </div>
-    `;
+      </div>`;
 
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
+
+    campoFalha('protocolo', !!cap.protocolo);
+    campoFalha('categoria', !!cap.categoria);
+    campoFalha('cliente', !!cap.cliente);
+    campoFalha('usuario', !!cap.usuario);
 
     modal.querySelector('.rt-close').addEventListener('click', fecharModal);
     modal.querySelector('.rt-btn-cancelar').addEventListener('click', fecharModal);
     modal.querySelector('.rt-btn-enviar').addEventListener('click', enviar);
 
-    // Contador de caracteres do Relato
     const relatoEl = modal.querySelector('#rt-relato');
-    const contadorEl = modal.querySelector('#rt-contador');
+    const contEl = modal.querySelector('#rt-contador');
     relatoEl.addEventListener('input', () => {
       const n = relatoEl.value.length;
-      contadorEl.textContent = n + ' / ' + LIMITES.relato;
-      contadorEl.classList.toggle('rt-limite', n >= LIMITES.relato);
+      contEl.textContent = n + ' / ' + lim('relato');
+      contEl.classList.toggle('rt-limite', n >= lim('relato'));
     });
 
-    // Explicação do tipo escolhido
     const tipoEl = modal.querySelector('#rt-tipo');
     const dicaEl = modal.querySelector('#rt-dica-tipo');
-    tipoEl.addEventListener('change', () => {
-      const desc = DESCRICOES_TIPOS[tipoEl.value];
-      if (desc) {
-        dicaEl.textContent = desc;
-        dicaEl.classList.remove('rt-dica-vazia');
-      } else {
-        dicaEl.textContent = 'Escolha um tipo para ver o que ele significa.';
-        dicaEl.classList.add('rt-dica-vazia');
-      }
-    });
+    const tagEl = modal.querySelector('#rt-resp-tag');
+    const mostrarTipo = () => {
+      const desc = descDoTipo(tipoEl.value);
+      dicaEl.textContent = desc || 'Escolha um tipo para ver o que ele significa.';
+      dicaEl.classList.toggle('rt-dica-vazia', !desc);
+      // igual ao servidor: Chip/Wifi-Pro com técnico de terceira "(EMPRESA)" conta como Relacionamento
+      let r = respDoTipo(tipoEl.value);
+      const tecV = (document.getElementById('rt-tecnico') || {}).value || '';
+      if (/\(([^)]+)\)\s*$/.test(tecV) && (tipoEl.value === 'Wifi-Pro' || tipoEl.value === 'Chip')) r = 'Relacionamento';
+      tagEl.innerHTML = r ? `<span class="rt-resp ${r === 'Relacionamento' ? 'rt-resp-sup' : 'rt-resp-tec'}">Retrabalho ${escaparHtml(r)}</span>` : '';
+    };
+    tipoEl.addEventListener('change', mostrarTipo);
+    mostrarTipo();
 
-    overlay.addEventListener('click', (ev) => {
-      if (ev.target === overlay) fecharModal();
-    });
-
+    overlay.addEventListener('click', ev => { if (ev.target === overlay) fecharModal(); });
     document.addEventListener('keydown', escutarEsc);
 
-    let focoId = 'rt-tipo';
-    if (!capturado.protocolo) focoId = 'rt-protocolo';
-    else if (!capturado.cliente) focoId = 'rt-cliente';
+    // Completa com a API do ERP (cliente + técnico + nº da OS)
+    capturarApi(cap.protocolo).then(api => {
+      if (!document.getElementById('rt-modal')) return;
+      const cli = document.getElementById('rt-cliente');
+      const tec = document.getElementById('rt-tecnico');
+      const info = document.getElementById('rt-tecnico-info');
+      if (api.cliente && !cli.value.trim()) { cli.value = api.cliente; campoFalha('cliente', true); }
+      if (api.tecnico && !tec.value.trim()) { tec.value = api.tecnico; tipoEl.dispatchEvent(new Event('change')); }
+      tec.placeholder = 'Nome do técnico (se houver)';
+      info.textContent = api.tecnico ? 'Vindo do ERP (atendimento em campo)'
+        : apiDoAssistente() ? 'Não achei atendimento em campo nesta OS' : 'Assistente de Chamado desligado: preencha se souber';
+      modal.dataset.os = api.os || '';
+    }).catch(() => {
+      const info = document.getElementById('rt-tecnico-info');
+      if (info) info.textContent = 'Não consegui buscar no ERP: preencha se souber';
+    });
 
-    setTimeout(() => {
-      const el = document.getElementById(focoId);
-      if (el) el.focus();
-    }, 50);
+    let foco = tipoIni ? 'rt-relato' : 'rt-tipo';
+    if (!cap.protocolo) foco = 'rt-protocolo';
+    else if (!cap.cliente && !apiDoAssistente()) foco = 'rt-cliente';
+    setTimeout(() => { const el = document.getElementById(foco); if (el) el.focus(); }, 50);
   }
 
-  function escutarEsc(ev) {
-    if (ev.key === 'Escape') fecharModal();
-  }
+  function escutarEsc(ev) { if (ev.key === 'Escape') fecharModal(); }
 
   function fecharModal() {
-    const overlay = document.getElementById('rt-overlay');
-    if (overlay) overlay.remove();
+    const o = document.getElementById('rt-overlay');
+    if (o) o.remove();
     document.removeEventListener('keydown', escutarEsc);
   }
 
   // ============================================================
-  // 13. ENVIO
+  // 10. ENVIO
   // ============================================================
   function enviar() {
-    const btn = document.querySelector('#rt-modal .rt-btn-enviar');
+    const modal = document.getElementById('rt-modal');
+    const btn = modal.querySelector('.rt-btn-enviar');
     if (btn.disabled) return;
 
-    const protocolo = document.getElementById('rt-protocolo').value.trim();
-    const categoria = document.getElementById('rt-categoria').value.trim();
-    const cliente   = document.getElementById('rt-cliente').value.trim();
-    const usuario   = document.getElementById('rt-usuario').value.trim();
-    const tipo      = document.getElementById('rt-tipo').value;
-    const relato    = document.getElementById('rt-relato').value.trim();
-    const devolvido = document.getElementById('rt-devolvido').checked ? 'Sim' : 'Não';
+    const v = id => document.getElementById(id).value.trim();
+    const protocolo = v('rt-protocolo');
+    const cliente = v('rt-cliente');
+    const usuario = v('rt-usuario');
+    const tipo = document.getElementById('rt-tipo').value;
+    const relato = v('rt-relato');
 
     const faltando = [];
     if (!protocolo) faltando.push('Protocolo');
-    if (!cliente)   faltando.push('Cliente');
-    if (!usuario)   faltando.push('Atendente');
-    if (!tipo)      faltando.push('Tipo de retrabalho');
-    if (!relato)    faltando.push('Relato');
+    if (!cliente) faltando.push('Cliente');
+    if (!usuario) faltando.push('Atendente');
+    if (!tipo) faltando.push('Tipo de retrabalho');
+    if (!relato) faltando.push('Relato');
+    if (faltando.length) { mostrarToast('Preencha: ' + faltando.join(', '), 'erro'); return; }
 
-    if (faltando.length) {
-      mostrarToast('Preencha: ' + faltando.join(', '), 'erro');
-      return;
-    }
-
-    // Mesmo protocolo já enviado nesta aba? Pede confirmação.
-    if (jaEnviouProtocolo(protocolo)) {
-      const seguir = window.confirm(
-        'O protocolo ' + protocolo + ' já foi registrado nesta sessão.\n\n' +
-        'Registrar de novo mesmo assim?'
-      );
-      if (!seguir) return;
+    if (jaEnviou(protocolo, tipo)) {
+      if (!window.confirm(`Já foi registrado "${tipo}" para o protocolo ${protocolo} nesta sessão.\n\nRegistrar de novo mesmo assim?`)) return;
     }
 
     btn.disabled = true;
@@ -765,126 +813,284 @@
 
     const payload = {
       token: API_TOKEN,
-      usuario: usuario,
-      cliente: cliente,
-      protocolo: protocolo,
-      categoria: categoria,
-      tipo: tipo,
-      relato: relato,
-      devolvido: devolvido,
+      usuario, cliente, protocolo,
+      categoria: v('rt-categoria'),
+      tipo, relato,
+      devolvido: document.getElementById('rt-devolvido').checked ? 'Sim' : 'Não',
       origem: 'erp.osirnet.com.br/' + detectarModo(),
-      versao: VERSAO_SCRIPT
+      versao: VERSAO_SCRIPT,
+      tecnico: v('rt-tecnico'),
+      sugestao: modal.dataset.sugestao || 'manual',
+      os: modal.dataset.os || '',
+      pendencia: modal.dataset.pendencia || ''
     };
 
-    const controlador = new AbortController();
-    const timer = setTimeout(() => controlador.abort(), TIMEOUT_ENVIO_MS);
+    const liberar = () => { btn.disabled = false; btn.textContent = 'Enviar'; };
 
-    function liberarBotao() {
-      btn.disabled = false;
-      btn.textContent = 'Enviar';
-    }
+    // pendência (automática ou pelo 📝) só vai para a oficial se ESPELHAR_PENDENCIA_AUTO = true
+    const vaiOficial = ESPELHAR_OFICIAL && !(payload.sugestao === 'pendencia' && !ESPELHAR_PENDENCIA_AUTO);
+    Promise.all([
+      postar(API_URL, payload),
+      vaiOficial ? postar(API_URL_OFICIAL, payloadOficial(payload)) : Promise.resolve(null)
+    ]).then(([teste, oficial]) => {
+      // O que manda é a OFICIAL (alimenta o indicador). Teste é para conferir o script novo.
+      const okTeste = teste.ok, okOficial = !vaiOficial || (oficial && oficial.ok);
+      if (okOficial && (okTeste || vaiOficial)) {
+        marcarEnviado(protocolo, tipo);
+        const partes = [];
+        if (vaiOficial) partes.push(oficial.dup ? `oficial já tinha (${oficial.id})` : `oficial ${oficial.id}`);
+        partes.push(okTeste ? (teste.dup ? `já tinha ${tipo} neste protocolo (${teste.id})` : `${teste.id}`) : 'FALHOU');
+        mostrarToast(`✅ Registrado${teste.resp ? ' (Retrabalho ' + teste.resp + ')' : ''}: ${partes.join(' · ')}`, okTeste ? 'ok' : 'info');
+        document.dispatchEvent(new CustomEvent('osir:retrabalho-enviado', { detail: JSON.stringify({ protocolo, tipo, id: teste.id || (oficial && oficial.id), pendencia: payload.pendencia }) }));
+        fecharModal();
+      } else if (!vaiOficial) {
+        mostrarToast('❌ ' + (teste.msg || 'Erro desconhecido'), 'erro');
+        liberar();
+      } else {
+        // oficial falhou: deixa o formulário aberto para tentar de novo
+        // (reenviar não duplica: os dois servidores ignoram registro repetido em 10 min)
+        mostrarToast('❌ Não gravou na planilha OFICIAL: ' + (oficial && oficial.msg || 'erro') +
+          (okTeste ? ' (a de teste gravou). Clique em Enviar de novo.' : ''), 'erro');
+        liberar();
+      }
+    });
+  }
 
-    fetch(API_URL, {
+  // Envia para um servidor e devolve { ok, dup, id, resp, msg } (nunca dá erro)
+  function postar(url, payload) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_ENVIO_MS);
+    return fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload),
-      signal: controlador.signal
+      signal: ctrl.signal
     })
-      .then((r) => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
-      .then((resp) => {
-        if (resp && resp.success) {
-          marcarProtocoloEnviado(protocolo);
-          if (resp.duplicado) {
-            // O servidor viu que esse mesmo registro já tinha sido gravado
-            mostrarToast('ℹ Esse registro já estava gravado: ' + resp.id, 'info');
-          } else {
-            mostrarToast('✅ Registro enviado: ' + resp.id, 'ok');
-          }
-          fecharModal();
-        } else {
-          mostrarToast('❌ ' + ((resp && resp.message) || 'Erro desconhecido'), 'erro');
-          liberarBotao();
-        }
-      })
-      .catch((err) => {
-        console.error('[Retrabalho] Erro no envio:', err);
-        if (err && err.name === 'AbortError') {
-          mostrarToast('❌ Tempo esgotado. O registro pode ter sido gravado: confira na planilha antes de reenviar.', 'erro');
-        } else if (err && err.name === 'SyntaxError') {
-          mostrarToast('❌ Resposta inválida do servidor. Confira na planilha antes de reenviar.', 'erro');
-        } else {
-          mostrarToast('❌ Falha de rede. Tente novamente.', 'erro');
-        }
-        liberarBotao();
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(resp => resp && resp.success
+        ? { ok: true, dup: !!resp.duplicado, vinc: !!resp.vinculado, id: resp.id, resp: resp.responsavel || '', msgDup: resp.message || '' }
+        : { ok: false, msg: (resp && resp.message) || 'erro desconhecido' })
+      .catch(err => {
+        console.error('[Retrabalho] Erro no envio para', url, err);
+        return { ok: false, msg: err && err.name === 'AbortError' ? 'tempo esgotado (pode ter gravado, confira)' : 'falha de rede' };
       })
       .finally(() => clearTimeout(timer));
   }
 
   // ============================================================
-  // 14. TOAST
+  // 11. TOAST
   // ============================================================
   let toastTimer = null;
-
-  function mostrarToast(mensagem, tipo) {
-    let toast = document.getElementById('rt-toast');
-    if (!toast) {
-      toast = document.createElement('div');
-      toast.id = 'rt-toast';
-      document.body.appendChild(toast);
-    }
-    const classe = tipo === 'ok' ? 'rt-ok' : tipo === 'info' ? 'rt-info' : 'rt-erro';
-    toast.className = 'rt-show ' + classe;
-    toast.textContent = mensagem;
-
+  function mostrarToast(msg, tipo) {
+    let t = document.getElementById('rt-toast');
+    if (!t) { t = document.createElement('div'); t.id = 'rt-toast'; document.body.appendChild(t); }
+    const cls = tipo === 'ok' ? 'rt-ok' : tipo === 'info' ? 'rt-info' : 'rt-erro';
+    t.className = 'rt-show ' + cls;
+    t.textContent = msg;
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      toast.className = classe;
-    }, tipo === 'erro' ? 6000 : 3500);
+    toastTimer = setTimeout(() => { t.className = cls; }, tipo === 'erro' ? 6000 : 3500);
   }
 
   // ============================================================
-  // 15. INICIALIZAÇÃO
+  // 12. CONVERSA COM O ASSISTENTE DE CHAMADO
+  // ============================================================
+  // O Assistente dispara:
+  //   document.dispatchEvent(new CustomEvent('osir:registrar-retrabalho',
+  //     { detail: JSON.stringify({ tipo, relato, sugestao, motivo }) }))
+  document.addEventListener('osir:registrar-retrabalho', ev => {
+    let d = {};
+    try { d = typeof ev.detail === 'string' ? JSON.parse(ev.detail) : (ev.detail || {}); } catch (e) { /* ignora */ }
+    abrirModal(d);
+  });
+
+  // Envio AUTOMÁTICO (pendência): sem formulário
+  //   detail: { tipo, relato, pendencia, motivo }
+  const autoEmAndamento = new Set();
+  document.addEventListener('osir:registrar-retrabalho-auto', ev => {
+    let d = {};
+    try { d = typeof ev.detail === 'string' ? JSON.parse(ev.detail) : (ev.detail || {}); } catch (e) { /* ignora */ }
+    enviarAutomatico(d);
+  });
+
+  async function enviarAutomatico(d) {
+    const pend = String(d.pendencia || '');
+    if (!pend || autoEmAndamento.has(pend)) return;
+    autoEmAndamento.add(pend);
+    try {
+      const cap = capturarTela();
+      let api = { cliente: '', tecnico: '', os: '' };
+      try { api = await capturarApi(cap.protocolo); } catch (e) { /* segue com a tela */ }
+      const payload = {
+        token: API_TOKEN,
+        usuario: cap.usuario,
+        cliente: cap.cliente || api.cliente,
+        protocolo: cap.protocolo,
+        categoria: cap.categoria,
+        tipo: d.tipo,
+        relato: String(d.relato || '').slice(0, lim('relato')),
+        devolvido: 'Não',
+        origem: 'erp.osirnet.com.br/' + detectarModo(),
+        versao: VERSAO_SCRIPT,
+        tecnico: api.tecnico,
+        sugestao: 'pendencia',
+        os: api.os || '',
+        pendencia: pend
+      };
+      const falta = ['usuario', 'cliente', 'protocolo', 'tipo', 'relato'].filter(k => !payload[k]);
+      if (falta.length || !respDoTipo(payload.tipo)) {
+        logar('Pendência: faltou ' + falta.join(', ') + ' — abrindo o formulário');
+        abrirModal({ tipo: d.tipo, relato: d.relato, sugestao: 'pendencia', pendencia: pend,
+          motivo: (d.motivo || 'Pendência ' + pend) + ' (não consegui registrar sozinho: confira e envie)' });
+        return;
+      }
+      const [t, o] = await Promise.all([
+        postar(API_URL, payload),
+        ESPELHAR_OFICIAL && ESPELHAR_PENDENCIA_AUTO ? postar(API_URL_OFICIAL, payloadOficial(payload)) : Promise.resolve(null)
+      ]);
+      if (o && !o.ok) mostrarToast('⚠ Pendência não foi para a planilha OFICIAL: ' + o.msg, 'erro');
+      const resp = t.ok ? { success: true, duplicado: t.dup, vinculado: t.vinc, id: t.id, responsavel: t.resp } : { success: false, message: t.msg };
+      if (resp && resp.success) {
+        marcarEnviado(payload.protocolo, payload.tipo);
+        mostrarToast(resp.vinculado
+          ? `ℹ Este protocolo já tinha retrabalho de ${payload.tipo} (${resp.id}): a pendência ${pend} foi ligada a ele, sem duplicar`
+          : resp.duplicado
+          ? `ℹ Pendência ${pend} já estava registrada (${resp.id})`
+          : `✅ Pendência ${pend} registrada como Retrabalho ${resp.responsavel || ''} (${resp.id})`, resp.duplicado ? 'info' : 'ok');
+        document.dispatchEvent(new CustomEvent('osir:retrabalho-enviado', { detail: JSON.stringify({ protocolo: payload.protocolo, tipo: payload.tipo, id: resp.id, pendencia: pend, auto: true }) }));
+      } else {
+        throw new Error((resp && resp.message) || 'erro desconhecido');
+      }
+    } catch (e) {
+      console.error('[Retrabalho] Pendência automática falhou:', e);
+      mostrarToast('❌ Não consegui registrar a pendência ' + pend + ' sozinho: abrindo o formulário', 'erro');
+      abrirModal({ tipo: d.tipo, relato: d.relato, sugestao: 'pendencia', pendencia: pend, motivo: d.motivo || ('Pendência ' + pend) });
+    } finally {
+      autoEmAndamento.delete(pend);
+    }
+  }
+
+  // ============================================================
+  // 12.1 ENCERRAMENTOS DO DIA (para o % de retrabalho)
+  // ============================================================
+  // Pergunta ao ERP quantos protocolos o COP Encerramentos encerrou por dia
+  // (mesma busca da tela "Todas as solicitações") e manda para a aba "Encerramentos".
+  // - a cada 60 min: hoje + 3 dias anteriores
+  // - 1x por dia: o mês inteiro (completa dias em que ninguém abriu o ERP)
+  const ENC_TIME_ID = '1009';            // COP Encerramentos
+  const ENC_INTERVALO_MIN = 60;
+
+  function isoLocal(d) {
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  async function encerramentosDoDia(dia) {
+    const filtro = JSON.stringify({ Connector: 'And', Values: [
+      { PropertyName: 'teamId', Value: ENC_TIME_ID, Operation: 'equals' },
+      { PropertyName: 'assignment.reportClosingDate', Value: dia + ' 00:00:00', Operation: 'greaterThanOrEquals' },
+      { PropertyName: 'assignment.reportClosingDate', Value: dia + ' 23:59:59', Operation: 'lessThanOrEquals' }
+    ] });
+    const porCategoria = {}, porColaborador = {};
+    let total = 0, pagina = 1;
+    while (pagina <= 20) {
+      const r = await getApi('/api/v1/ServiceDesk/AssignmentIncidents/GetAllSolicitations?OrderBy=%5B%5D&Page=' + pagina +
+        '&PageSize=100&Filter=' + encodeURIComponent(filtro) + '&slaType=null');
+      const lista = (r && r.data) || [];
+      total = r && typeof r.totalRecords === 'number' ? r.totalRecords : total + lista.length;
+      lista.forEach(x => {
+        const t = (x.assignment && x.assignment.title) || '';
+        const cat = (t.match(/^Protocolo \d+ - (.*?) \/ /) || [])[1] || '(sem categoria)';
+        porCategoria[cat] = (porCategoria[cat] || 0) + 1;
+        const resp = x.assignment && x.assignment.responsible;
+        const quem = resp ? (resp.name || resp.name2 || '?') : '?';
+        porColaborador[quem] = (porColaborador[quem] || 0) + 1;
+      });
+      if (lista.length < 100) break;
+      pagina++;
+    }
+    return { data: dia, total, porCategoria, porColaborador };
+  }
+
+  let encRodando = false;
+  async function sincronizarEncerramentos(forcar) {
+    if (encRodando || !apiDoAssistente()) return;
+    let ult = 0;
+    try { ult = +localStorage.getItem('rt_enc_ultimo') || 0; } catch (e) { /* ignora */ }
+    if (!forcar && Date.now() - ult < ENC_INTERVALO_MIN * 60000) return;
+    encRodando = true;
+    try {
+      localStorage.setItem('rt_enc_ultimo', String(Date.now()));
+      const hoje = new Date();
+      const dias = [];
+      let mesInteiro = false;
+      try { mesInteiro = localStorage.getItem('rt_enc_mes') !== isoLocal(hoje); } catch (e) { /* ignora */ }
+      const ate = mesInteiro ? Math.max(3, hoje.getDate() - 1) : 3;   // mês inteiro = do dia 1 até hoje
+      for (let i = 0; i <= ate; i++) { const d = new Date(hoje); d.setDate(hoje.getDate() - i); dias.push(isoLocal(d)); }
+      const resultado = [];
+      for (const d of dias) {
+        try { resultado.push(await encerramentosDoDia(d)); } catch (e) { logar('Encerramentos ' + d + ' falhou:', e); }
+      }
+      if (!resultado.length) return;
+      const r = await fetch(API_URL, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ token: API_TOKEN, acao: 'encerramentos', usuario: capturarUsuario(), dias: resultado })
+      }).then(x => x.json());
+      if (r && r.success && mesInteiro) localStorage.setItem('rt_enc_mes', isoLocal(hoje));
+      logar('Encerramentos enviados:', resultado.map(x => x.data + '=' + x.total).join(' '), r);
+    } catch (e) {
+      logar('Falha ao sincronizar encerramentos:', e);
+    } finally {
+      encRodando = false;
+    }
+  }
+
+  // Sinal para o Assistente saber que pode mostrar os botões
+  function anunciar() {
+    document.documentElement.dataset.rtVersao = VERSAO_SCRIPT;
+    document.documentElement.dataset.rtAuto = '1';   // sabe registrar pendência sozinho
+    document.documentElement.dataset.rtTipos = JSON.stringify(CONFIG.tipos.map(t => t.nome));
+  }
+
+  // ============================================================
+  // 13. INICIALIZAÇÃO
   // ============================================================
   function iniciar() {
-    GM_addStyle(CSS);
-
+    instalarCss();
+    anunciar();
+    atualizarConfig();
     injetar();
 
-    let atualizacaoAgendada = false;
-
-    function agendarAtualizacao() {
-      if (atualizacaoAgendada) return;
-      atualizacaoAgendada = true;
-      requestAnimationFrame(() => {
-        atualizacaoAgendada = false;
-        injetar();
-        posicionarBotaoFlutuante();
-      });
-    }
-
-    const observer = new MutationObserver(agendarAtualizacao);
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
+    let agendado = false;
+    const agendar = () => {
+      if (agendado) return;
+      agendado = true;
+      requestAnimationFrame(() => { agendado = false; injetar(); posicionarBotaoFlutuante(); });
+    };
+    new MutationObserver(agendar).observe(document.documentElement, {
+      childList: true, subtree: true, attributes: true,
       attributeFilter: ['role', 'class', 'style', 'hidden', 'aria-hidden']
     });
-
     window.addEventListener('scroll', posicionarBotaoFlutuante, { passive: true });
     window.addEventListener('resize', posicionarBotaoFlutuante, { passive: true });
+    setInterval(() => { if (!document.hidden) { injetar(); posicionarBotaoFlutuante(); anunciar(); } }, CICLO_MS);
+    // encerramentos: tenta 30 s depois de abrir (dá tempo do Assistente capturar o login) e a cada 5 min
+    setTimeout(() => sincronizarEncerramentos(false), 30000);
+    setInterval(() => sincronizarEncerramentos(false), 5 * 60000);
 
-    setInterval(() => {
-      injetar();
-      posicionarBotaoFlutuante();
-    }, 750);
+    // Teste no console:  RT_DEBUG.abrir({tipo:'Sinal', relato:'teste', motivo:'teste'})
+    window.RT_DEBUG = {
+      versao: VERSAO_SCRIPT,
+      get config() { return CONFIG; },
+      tela: capturarTela,
+      api: () => capturarApi(capturarTela().protocolo),
+      abrir: abrirModal,
+      encerramentos: dia => encerramentosDoDia(dia || isoLocal(new Date())),
+      sincronizar: () => sincronizarEncerramentos(true)
+    };
 
     logar('Projeto Retrabalho v' + VERSAO_SCRIPT + ' carregado em modo:', detectarModo());
   }
 
   if (document.body) iniciar();
   else window.addEventListener('DOMContentLoaded', iniciar);
-
 })();
