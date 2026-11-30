@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projeto Retrabalho
 // @namespace    https://erp.osirnet.com.br/
-// @version      2.0.0
+// @version      2.0.1
 // @description  Registrar retrabalhos no ERP Osirnet (Técnico x Relacionamento)
 // @author       Alisson Guerreiro
 // @match        https://erp.osirnet.com.br/ui/*
@@ -13,9 +13,11 @@
 // ==/UserScript==
 
 /*
-  VERSÃO OFICIAL 2.0.0 (28/11/2026) — grava na planilha OFICIAL (Técnico x Relacionamento).
-  Atualiza sozinho pelo GitHub (arquivo separado do oficial: não pega a versão oficial).
-  Não deixe ligado junto com o "Projeto Retrabalho" oficial (os dois criariam botão).
+  VERSÃO OFICIAL 2.0.1 (30/11/2026) — grava na planilha OFICIAL (Técnico x Relacionamento).
+  Atualiza sozinho pelo GitHub.
+
+  O QUE MUDOU NA 2.0.1
+  - Tipo "Padronização" (Relacionamento) na lista reserva (a lista de verdade vem do servidor).
 
   O QUE MUDOU NA 2.0
   - A lista de tipos vem do SERVIDOR (não fica mais diferente da planilha).
@@ -46,7 +48,7 @@
   // ============================================================
   const API_URL = 'https://script.google.com/macros/s/AKfycbwbzUOFp8iZkM1Rq04LPnEPWiL3_ixgZAP4N3Ugs-FLOG22FIoiYB1P2vbxe5TzjjU1uQ/exec';   // planilha OFICIAL
   const API_TOKEN = 'ddc8394b-7d80-489e-8ba1-c665d78ded3b';
-  const VERSAO_SCRIPT = '2.0.0';
+  const VERSAO_SCRIPT = '2.0.1';
 
   // ===== ESPELHO NA PLANILHA OFICIAL (até o dia 30) =====
   // Cada registro feito pelo formulário vai para a planilha de TESTE (completa, colunas L–P)
@@ -79,7 +81,8 @@
     { nome: 'Suporte',              resp: 'Relacionamento', desc: 'Suporte abriu OS sem necessidade (ex.: cliente com bloqueio) ou deletou equipamento para arrumar LOS, etc.' },
     { nome: 'Chip COP',             resp: 'Relacionamento', desc: 'OS com chip Osirmóvel foi agendada e enviada para terceirizada (que não leva chip). Culpa de quem agendou/encaminhou.' },
     { nome: 'Wifi-Pro COP',         resp: 'Relacionamento', desc: 'OS com Wi-Fi Pro / Enterprise foi agendada e enviada para terceirizada (que não faz). Culpa de quem agendou/encaminhou.' },
-    { nome: 'Etiqueta',             resp: 'Relacionamento', desc: 'Etiquetas abertas erradas, ou para contratos sem conexão.' }
+    { nome: 'Etiqueta',             resp: 'Relacionamento', desc: 'Etiquetas abertas erradas, ou para contratos sem conexão.' },
+    { nome: 'Padronização',         resp: 'Relacionamento', desc: 'Padronização de Sinal Ativo aberta sem necessidade (sinal já dentro do padrão -13 a -25 dBm, ou sem sinal informado).' }
   ];
 
   const LIMITES_RESERVA = { cliente: 120, protocolo: 30, categoria: 120, relato: 2000, usuario: 120, tecnico: 120 };

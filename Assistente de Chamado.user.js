@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Osir - Assistente de Chamado
 // @namespace    http://tampermonkey.net/
-// @version      3.8.0
+// @version      3.9.0
 // @description  Alertas de serviços da OS, auditor de estoque e trava antes de finalizar
 // @author       Alisson Guerreiro
 // @homepage     https://github.com/AlissonGuerreiro/meus-scripts
@@ -14,7 +14,14 @@
 // ==/UserScript==
 
 /*
-  VERSÃO OFICIAL 3.8.0 (28/11/2026) = teste.19. Trabalha junto com o Projeto Retrabalho 2.0.0.
+  VERSÃO OFICIAL 3.9.0 (30/11/2026). Trabalha junto com o Projeto Retrabalho 2.0.0.
+
+  O QUE MUDOU NA 3.9.0
+  - NOVO: "Padronização de Sinal Ativo" (Tipo de Solicitação) aberta sem necessidade.
+    Lê o Rx ONU da Demanda do Cliente:
+      • Rx ONU FORA do padrão (-13 a -25 dBm) ou LOS  -> uso certo, sem cartão
+      • Rx ONU DENTRO do padrão, ou sem sinal na demanda -> cartão + retrabalho
+        "Padronização" (Relacionamento), com quem abriu ("Usuário criador do registro").
 
   O QUE MUDOU NA 3.8 teste.19
   - CORRIGIDO: depois de registrar o retrabalho pelo cartão, o botão 📝 continuava lá.
@@ -248,7 +255,7 @@
 
     // ============ CONFIG (pode mexer aqui) ============
     const CFG = {
-        VERSAO: '3.8.0',
+        VERSAO: '3.9.0',
         CICLO: 1500,            // de quanto em quanto tempo confere a tela (ms)
         DEBUG: false,           // true = mostra mensagens no console
 
@@ -342,6 +349,12 @@
             osirMovel: 'Chip',
             estoque: 'Material/Equipamento'
         },
+        // "Padronização de Sinal Ativo" (Tipo de Solicitação) aberta sem precisar -> Retrabalho Relacionamento
+        PADRONIZACAO_ATIVA: true,
+        PADRONIZACAO_TIPO_SOLIC: /padroniza[cç][aã]o de sinal ativo/i,   // SÓ este Tipo de Solicitação (o resto não gera cartão)
+        PADRONIZACAO_TIPO_RETRABALHO: 'Padronização',  // nome igual ao da planilha (Code.gs)
+        // LOS / sem sinal na demanda = aceito como motivo (não gera cartão)
+        PADRONIZACAO_ACEITA: /\blos\b|sem sinal|luz vermelha|alarme los/,
         // Quando é TERCEIRA (ARCA, Aliança, VH...): ela não faz esses serviços.
         // A culpa é de quem agendou/encaminhou -> Retrabalho RELACIONAMENTO (tipos "... COP").
         TIPO_POR_AVISO_TERCEIRA: {
@@ -706,7 +719,7 @@
             });
         }
 
-        estadoOS = { chave, itens, nivel, regra };
+        estadoOS = { chave, itens, nivel, regra, tipoSolic, demanda: texto };
         estadoOS.itensBrutos = itens;
         estadoOS.ehTroca = nivel !== 'nada' && (cat.includes('troca') || cat.includes('mudanca')) && cat.includes('ender');
         log('OS lida:', { tipoSolic, categoria, nivel, regra, itens: itens.map(i => i.id) });
@@ -1193,6 +1206,9 @@
                 pendencias: pend.status === 'fulfilled' ? pend.value : null,
                 plano: info.status === 'fulfilled' && info.value && info.value.contractServiceTag
                     ? String(info.value.contractServiceTag.title || '').split('**')[0] : '',
+                // "Usuário criador do registro" (Dados Gerais)
+                criador: info.status === 'fulfilled' && info.value && info.value.assignment
+                    ? String(info.value.assignment.createdByName || '').trim() : '',
                 erros: [rep, up, pat, pend].filter(x => x.status === 'rejected').map(x => String(x.reason))
             };
             conferenciaAPI[id] = { quando: Date.now(), tentativas, dados };
@@ -1281,6 +1297,50 @@
         return nossoRelato[prot] || '';
     }
 
+    // ============ PADRONIZAÇÃO DE SINAL ATIVO ============
+    // Rx ONU da demanda: "Atenuação Rx ONU -26.57 dBm" (aceita vírgula e sem o sinal de menos)
+    function lerRxOnu(txt) {
+        const t = normalizarTexto(txt);
+        let m = t.match(/rx\s*(?:da\s*)?onu\D{0,25}?(-?\s?\d{1,2}(?:[.,]\d{1,2})?)\s*(?:dbm)?/);
+        // reserva: primeiro valor em dBm que NÃO seja do lado da OLT
+        if (!m) m = t.replace(/(?:rx|tx)?\s*(?:da\s*)?olt\D{0,25}?-?\s?\d{1,2}(?:[.,]\d{1,2})?\s*(?:dbm)?/g, ' ')
+            .match(/(-\s?\d{1,2}(?:[.,]\d{1,2})?)\s*dbm/);
+        if (!m) return null;
+        let v = parseFloat(m[1].replace(/\s/g, '').replace(',', '.'));
+        if (isNaN(v)) return null;
+        if (v > 0) v = -v;   // escreveram "26.57" sem o menos
+        return v;
+    }
+    // Reserva para quem abriu: "--- Solicitação Original --- ... Responsável: FULANO"
+    function lerCriador(txt) {
+        const m = String(txt || '').match(/solicita[cç][aã]o\s+original[\s\S]*?respons[aá]vel\s*:\s*([^\n|]+?)\s*(?:\n|\||etiqueta\s*:|$)/i);
+        return m ? m[1].trim() : '';
+    }
+    function conferirPadronizacao(id) {
+        if (!CFG.PADRONIZACAO_ATIVA || !CFG.PADRONIZACAO_TIPO_SOLIC.test(estadoOS.tipoSolic || '')) return null;
+        const dem = estadoOS.demanda || '';
+        // tira a parte da Solicitação Original (endereço etc. não interessa para o sinal)
+        const so = dem.search(/-{2,}\s*solicita[cç][aã]o\s+original/i);
+        const pedido = so > 0 ? dem.slice(0, so) : dem;
+        if (CFG.PADRONIZACAO_ACEITA.test(normalizarTexto(pedido))) return null;   // LOS: aceito
+        const rx = lerRxOnu(pedido);
+        if (rx !== null && (rx < CFG.SINAL_MIN || rx > CFG.SINAL_MAX)) return null; // fora do padrão: certo
+        // Nome completo do "Usuário criador do registro" (API); enquanto não chega, o Responsável da Solicitação Original
+        const api = id && conferenciaAPI[id] && conferenciaAPI[id].dados;
+        const quem = (api && api.criador) || lerCriador(dem);
+        const porQuem = quem ? ' por ' + quem : '';
+        const tipo = CFG.PADRONIZACAO_TIPO_RETRABALHO;
+        const faixa = `${CFG.SINAL_MIN} a ${CFG.SINAL_MAX} dBm`;
+        if (rx !== null) {
+            return sug('padronizacao', tipo, 'PADRONIZAÇÃO SEM NECESSIDADE (' + fmtNum(rx) + ' dBm)',
+                `Padronização de Sinal Ativo aberta${porQuem} com Rx ONU ${fmtNum(rx)} dBm, que já está dentro do padrão (${faixa})`,
+                `Protocolo de Padronização de Sinal Ativo aberto${porQuem} sem necessidade: Rx ONU ${fmtNum(rx)} dBm já estava dentro do padrão (${faixa}).`);
+        }
+        return sug('padronizacao', tipo, 'PADRONIZAÇÃO NO FLUXO ERRADO',
+            `Padronização de Sinal Ativo aberta${porQuem} sem informar o sinal (Rx ONU) nem LOS na demanda`,
+            `Protocolo de Padronização de Sinal Ativo aberto${porQuem} no fluxo errado. Padronização de Sinal Ativo é só para SINAL.`);
+    }
+
     function conferir() {
         if (!CFG.CONFERENCIA_ATIVA || !estadoOS.chave || estadoOS.nivel === 'nada') return [];
         const id = osNaTela();
@@ -1301,10 +1361,15 @@
             }
         }
 
+        // 1b) Padronização de Sinal Ativo sem necessidade (só olha a Demanda do Cliente)
+        const pad = conferirPadronizacao(id);
+        if (pad) out.push(pad);
+
         try { buscarConferencia(id); } catch (e) { /* ignora */ }
         const c = conferenciaAPI[id];
         if (!c || !c.dados) {
-            const antigas = sugestoes.filter(s => s.os === id && s.id !== 'conf|sinal');
+            const jaTem = new Set(out.map(s => s.id).concat('conf|sinal'));
+            const antigas = sugestoes.filter(s => s.os === id && !jaTem.has(s.id));
             out.forEach(s => { s.os = id; });
             return out.concat(antigas);
         }
