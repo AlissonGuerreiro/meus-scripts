@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projeto Retrabalho
 // @namespace    https://erp.osirnet.com.br/
-// @version      2.0.1
+// @version      2.0.2
 // @description  Registrar retrabalhos no ERP Osirnet (Técnico x Relacionamento)
 // @author       Alisson Guerreiro
 // @match        https://erp.osirnet.com.br/ui/*
@@ -12,31 +12,7 @@
 // @updateURL    https://raw.githubusercontent.com/AlissonGuerreiro/meus-scripts/main/projeto-retrabalho.user.js
 // ==/UserScript==
 
-/*
-  VERSÃO OFICIAL 2.0.1 (30/11/2026) — grava na planilha OFICIAL (Técnico x Relacionamento).
-  Atualiza sozinho pelo GitHub.
 
-  O QUE MUDOU NA 2.0.1
-  - Tipo "Padronização" (Relacionamento) na lista reserva (a lista de verdade vem do servidor).
-
-  O QUE MUDOU NA 2.0
-  - A lista de tipos vem do SERVIDOR (não fica mais diferente da planilha).
-    Tipos agrupados em "Retrabalho Técnico" e "Retrabalho Relacionamento".
-  - Novo campo TÉCNICO (vem do ERP: quem fez o atendimento em campo).
-  - Cliente e técnico vêm pela API do ERP (usa o que o Assistente de Chamado já
-    captura). Se o Assistente não estiver ligado, cai no jeito antigo (tela).
-  - O Assistente pode abrir este formulário JÁ PREENCHIDO
-    (evento "osir:registrar-retrabalho").
-  - Aviso de "já enviado" agora é por PROTOCOLO + TIPO.
-  - Mais leve: confere a tela a cada 2 s e nas mudanças (antes era 0,75 s + mudanças).
-  - @grant none (antes GM_addStyle): roda na página, conversa direto com o Assistente.
-  - PENDÊNCIA AUTOMÁTICA: quando o Assistente avisa que uma pendência foi criada
-    (evento "osir:registrar-retrabalho-auto"), grava DIRETO na planilha, sem formulário.
-    O servidor não grava a mesma pendência duas vezes (coluna P).
-    Se faltar algum dado obrigatório, abre o formulário preenchido.
-  - teste.10: tipos de terceira renomeados para "Chip COP" / "Wifi-Pro COP" (Relacionamento).
-    Na planilha OFICIAL eles vão como "Chip" / "Wifi-Pro" (ela não conhece os novos).
-*/
 
 (function () {
   'use strict';
