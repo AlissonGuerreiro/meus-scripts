@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Osir - Assistente de Chamado
 // @namespace    http://tampermonkey.net/
-// @version      3.9.0
-// @description  Alertas de serviços da OS, auditor de estoque e trava antes de finalizar
+// @version      3.9.1
+// @description  Alertas de serviços da OS e auditor de estoque (sem trava)
 // @author       Alisson Guerreiro
 // @homepage     https://github.com/AlissonGuerreiro/meus-scripts
 // @supportURL   https://github.com/AlissonGuerreiro/meus-scripts/issues
@@ -14,7 +14,15 @@
 // ==/UserScript==
 
 /*
-  VERSÃO OFICIAL 3.9.0 (30/11/2026). Trabalha junto com o Projeto Retrabalho 2.0.0.
+  VERSÃO OFICIAL 3.9.1 (01/12/2026). Trabalha junto com o Projeto Retrabalho 2.0.0.
+
+  O QUE MUDOU NA 3.9.1
+  - TRAVA DESLIGADA: o script não segura mais o botão de finalizar/encerrar/avançar.
+    Os avisos continuam na tela, mas a pessoa encerra direto. (Para voltar: TRAVA_ATIVA: true)
+  - CORRIGIDO: "TROCA SEM PATRIMÔNIO NOVO" aparecendo mesmo com o equipamento novo alocado.
+    O script lia a carga uma vez só (ex.: logo depois de remover o antigo e antes de alocar
+    o novo) e não lia de novo. Agora lê de novo a cada 30 s e sempre que a lista de
+    patrimônios do ERP é atualizada.
 
   O QUE MUDOU NA 3.9.0
   - NOVO: "Padronização de Sinal Ativo" (Tipo de Solicitação) aberta sem necessidade.
@@ -153,6 +161,7 @@
             c[alvo.tipo][id][pagina] = { url: String(url), quando: Date.now(), json: JSON.parse(texto) };
             c.ultimoAssignmentId = id;
             if (alvo.tipo === 'patrimonios' && id !== '?') {
+                c.patrimoniosMudou = Date.now();   // 3.9.1: a carga mudou/recarregou -> conferência lê de novo
                 // 3.8: guarda o "molde" do endereço para buscar patrimônios de qualquer OS
                 try {
                     const abs = new URL(String(url), location.href).href
@@ -272,7 +281,7 @@
         MOSTRAR_ESTOQUE_OK: false,
 
         // Trava: pergunta antes de clicar em botões com estas palavras
-        TRAVA_ATIVA: true,
+        TRAVA_ATIVA: false,     // 3.9.1: desligada a pedido da equipe (true = volta a perguntar antes de finalizar)
         TRAVA_SERVICOS: false,  // true = Wi-Fi Pro, chip, fone... também travam (não recomendado)
         PALAVRAS_TRAVA: ['finalizar', 'encerrar', 'concluir', 'fechar atendimento', 'fechar protocolo'],
 
@@ -1183,8 +1192,10 @@
             if (atual.carregando) return;
             const esperando = esperandoPendencia > Date.now();
             if (esperando && atual.dados && Date.now() - atual.quando > 3000) { delete conferenciaAPI[id]; return buscarConferencia(id); }
-            if (atual.dados && (atual.dados.patrimonios || Date.now() - atual.quando < 30000)) return;
-            if ((atual.tentativas || 0) >= 3) return;
+            // 3.9.1: lê de novo se o ERP recarregou os patrimônios ou a cada 30 s (antes ficava preso na 1ª leitura)
+            const mudou = (api.patrimoniosMudou || 0) > atual.quando;
+            if (atual.dados && !mudou && Date.now() - atual.quando < 30000) return;
+            if (!atual.dados && (atual.tentativas || 0) >= 3) return;
             if (atual.erro && Date.now() - atual.quando < CFG.MATERIAIS_NOVA_TENTATIVA) return;
         }
         const tentativas = (atual && atual.tentativas || 0) + 1;
@@ -1211,7 +1222,7 @@
                     ? String(info.value.assignment.createdByName || '').trim() : '',
                 erros: [rep, up, pat, pend].filter(x => x.status === 'rejected').map(x => String(x.reason))
             };
-            conferenciaAPI[id] = { quando: Date.now(), tentativas, dados };
+            conferenciaAPI[id] = { quando: Date.now(), tentativas: 0, dados };
             log('Conferência da OS ' + id, dados);
         }).catch(e => {
             conferenciaAPI[id] = { quando: Date.now(), tentativas, erro: String(e) };
