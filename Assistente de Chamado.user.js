@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Osir - Assistente de Chamado
 // @namespace    http://tampermonkey.net/
-// @version      3.9.1
+// @version      3.9.2
 // @description  Alertas de serviços da OS e auditor de estoque (sem trava)
 // @author       Alisson Guerreiro
 // @homepage     https://github.com/AlissonGuerreiro/meus-scripts
@@ -15,6 +15,12 @@
 
 /*
   VERSÃO OFICIAL 3.9.1 (01/12/2026). Trabalha junto com o Projeto Retrabalho 2.0.0.
+
+  O QUE MUDOU NA 3.9.2
+  - DESLIGADOS dois cartões (a pedido da equipe):
+      • "TROCA SEM PATRIMÔNIO NOVO" .............. para voltar: REGRA_TROCA_SEM_PAT: true
+      • "PADRONIZAÇÃO SEM NECESSIDADE / FLUXO ERRADO" (aparecia em OS que não tinham
+        nada a ver, por erro do sistema) ........ para voltar: PADRONIZACAO_ATIVA: true
 
   O QUE MUDOU NA 3.9.1
   - TRAVA DESLIGADA: o script não segura mais o botão de finalizar/encerrar/avançar.
@@ -319,6 +325,8 @@
         TRAVA_SUGESTOES: false,       // false = sugestões (🔎) são só cartões, NÃO perguntam ao finalizar
         SINAL_MIN: -25,               // dBm
         SINAL_MAX: -13,
+        // Cartão "TROCA SEM PATRIMÔNIO NOVO" (3.9.2: desligado a pedido da equipe)
+        REGRA_TROCA_SEM_PAT: false,
         // Cartão de "OS sem fotos / poucas fotos" (só aviso, não trava)
         REGRA_FOTOS: true,
         MIN_FOTOS: 3,
@@ -359,7 +367,7 @@
             estoque: 'Material/Equipamento'
         },
         // "Padronização de Sinal Ativo" (Tipo de Solicitação) aberta sem precisar -> Retrabalho Relacionamento
-        PADRONIZACAO_ATIVA: true,
+        PADRONIZACAO_ATIVA: false,   // 3.9.2: desligado (aparecia em OS sem relação, erro do sistema)
         PADRONIZACAO_TIPO_SOLIC: /padroniza[cç][aã]o de sinal ativo/i,   // SÓ este Tipo de Solicitação (o resto não gera cartão)
         PADRONIZACAO_TIPO_RETRABALHO: 'Padronização',  // nome igual ao da planilha (Code.gs)
         // LOS / sem sinal na demanda = aceito como motivo (não gera cartão)
@@ -1395,7 +1403,7 @@
         const novos = patrimonios && visita ? patrimonios.filter(p => p.remessa && p.remessa === visita.data) : null;
 
         // 2) Troca sem patrimônio novo
-        if (troca && novos && novos.length === 0) {
+        if (CFG.REGRA_TROCA_SEM_PAT && troca && novos && novos.length === 0) {
             out.push(sug('trocaSemPat', 'Material/Equipamento', 'TROCA SEM PATRIMÔNIO NOVO',
                 `Relato fala em troca de equipamento, mas nenhum equipamento NOVO foi alocado em ${visita.data.split('-').reverse().join('/')} (a carga tem ${patrimonios.filter(p => p.ativo).length} equipamento(s) de antes)${tec}`,
                 'Relato informa troca de equipamento, mas o equipamento novo não foi alocado na carga do cliente.'));
