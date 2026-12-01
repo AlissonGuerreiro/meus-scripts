@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Osir - Assistente de Chamado
 // @namespace    http://tampermonkey.net/
-// @version      3.9.2
+// @version      3.9.3
 // @description  Alertas de serviços da OS e auditor de estoque (sem trava)
 // @author       Alisson Guerreiro
 // @homepage     https://github.com/AlissonGuerreiro/meus-scripts
@@ -14,7 +14,6 @@
 // ==/UserScript==
 
 /*
-  VERSÃO OFICIAL 3.9.1 (01/12/2026). Trabalha junto com o Projeto Retrabalho 2.0.0.
 
   O QUE MUDOU NA 3.9.2
   - DESLIGADOS dois cartões (a pedido da equipe):
