@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Osir - Assistente de Chamado
 // @namespace    http://tampermonkey.net/
-// @version      3.9.3
+// @version      3.9.4
 // @description  Alertas de serviços da OS e auditor de estoque (sem trava)
 // @author       Alisson Guerreiro
 // @homepage     https://github.com/AlissonGuerreiro/meus-scripts
@@ -14,6 +14,14 @@
 // ==/UserScript==
 
 /*
+
+  O QUE MUDOU NA 3.9.4
+  - NOVO: "Contrato - Ativação de Wi-fi Mesh" tem regra própria (não é mais tratada como
+    ativação completa). Só aparece UM cartão: verificar se o mesh foi feito e se o serviço
+    foi incluído no contrato. Não avisa chip / telefonia / plano.
+  - CORRIGIDO: time interno (ex.: "Faturamento") era tratado como TERCEIRIZADA, e aparecia
+    "FATURAMENTO NÃO FAZ — ABRIR RETORNO". Agora times internos ficam de fora
+    (lista em TIMES_INTERNOS). Terceira continua sendo time sem "CCO" que não é interno.
 
   O QUE MUDOU NA 3.9.2
   - DESLIGADOS dois cartões (a pedido da equipe):
@@ -269,7 +277,7 @@
 
     // ============ CONFIG (pode mexer aqui) ============
     const CFG = {
-        VERSAO: '3.9.0',
+        VERSAO: '3.9.4',
         CICLO: 1500,            // de quanto em quanto tempo confere a tela (ms)
         DEBUG: false,           // true = mostra mensagens no console
 
@@ -307,6 +315,8 @@
         //   nivel 'tudo'      = serviços (Wi-Fi Pro, Fone, Móvel...) + materiais
         REGRAS_POR_TIPO: [
             // Protocolos que NÓS abrimos para relatar (o técnico trabalha em outro): não confere nada
+            // Ativação de Wi-fi Mesh: só confere se o mesh foi feito e o serviço incluído (3.9.4)
+            { nivel: 'mesh',      nome: 'ativação de mesh',   palavras: ['wi-fi mesh', 'wifi mesh', 'wi fi mesh'] },
             { nivel: 'nada',      nome: 'apoio / habilitação / preventiva', palavras: ['apoio', 'preventiva', 'habilitacao'] },
             { nivel: 'materiais', nome: 'só materiais',       palavras: ['manutencao', 'troca de endereco', 'mudanca de endereco', 'troca endereco'] },
             { nivel: 'tudo',      nome: 'tudo',               palavras: ['ativacao', 'instalacao'] }
@@ -338,6 +348,8 @@
         // Time do técnico: começa com "CCO" = técnico da CASA. Outro (ARCA, Aliança, VH...) = TERCEIRIZADA.
         // Terceirizada não faz Wi-Fi Pro / Enterprise / chip / fone: o aviso vira "abrir RETORNO".
         TIME_CASA: /^\s*CCO\b/i,
+        // Times INTERNOS (não são técnico da casa, mas também NÃO são terceirizada) (3.9.4)
+        TIMES_INTERNOS: /faturamento|relacionamento|suporte|\bsac\b|\bnoc\b|comercial|vendas|financeiro|cobran[cç]a|encerramento/i,
         SERVICOS_QUE_TERCEIRA_NAO_FAZ: ['wifiPro', 'wifiEnterprise', 'osirMovel', 'osirFone'],
         // Pendência de material aberta pela "Solicitação vinculada" = retrabalho do técnico
         PENDENCIA_TITULO: /pend[eê]ncia/i,   // qualquer solicitação vinculada de pendência
@@ -709,6 +721,13 @@
         const cat = normalizarTexto(categoria + ' ' + tipoSolic);
         if (nivel === 'nada') {
             // Apoio / preventiva: não confere nada
+        } else if (nivel === 'mesh') {
+            // Ativação de Wi-fi Mesh: um cartão só (mesh feito + serviço incluído)
+            const s = SERVICOS.find(x => x.id === 'wifiPro');
+            itens.push(Object.assign({}, s, {
+                curto: 'MESH: CONFERIR',
+                label: 'ATIVAÇÃO DE MESH: VERIFICAR SE O MESH FOI FEITO E SE O SERVIÇO FOI INCLUÍDO NO CONTRATO!'
+            }));
         } else if (cat.includes('troca') && cat.includes('ender')) {
             const cobra = cobrancaOitentaMarcada(txt);
             if (cobra === true) {
@@ -1048,7 +1067,7 @@
         if (!v) v = lista.filter(r => r.beginningGeopositionLatitude != null).sort(recente)[0];
         if (!v) return null;
         const time = (v.team && v.team.name) || '';
-        const terceira = !!time && !CFG.TIME_CASA.test(time);
+        const terceira = !!time && !CFG.TIME_CASA.test(time) && !CFG.TIMES_INTERNOS.test(time);
         return {
             tecnico: v.person.name,
             time,
@@ -1982,6 +2001,15 @@
                 .filter(s => !jaTem.has(s.id) && !(s.id === 'wifiPro' && jaTem.has('wifiEnterprise')) && !(s.id === 'wifiEnterprise' && jaTem.has('wifiPro')))
                 .map(s => Object.assign({}, s, { doPlano: true }));
             if (doPlano.length) brutos = brutos.concat(doPlano);
+        }
+
+        // Ativação de mesh: sem regra de terceira. Se o plano já tem Wi-Fi Pro, o serviço está incluído.
+        if (estadoOS.nivel === 'mesh') {
+            const noPlano = servicosNoPlano(planoAtual()).some(s => s.id === 'wifiPro' || s.id === 'wifiEnterprise');
+            estadoOS.itens = brutos.filter(i => ok.indexOf(i.id) === -1).map(i => noPlano
+                ? Object.assign({}, i, { label: 'ATIVAÇÃO DE MESH: VERIFICAR SE O MESH FOI FEITO! (Wi-Fi Pro já está no plano)' })
+                : i);
+            return;
         }
 
         estadoOS.itens = brutos.filter(i => ok.indexOf(i.id) === -1).map(i => {

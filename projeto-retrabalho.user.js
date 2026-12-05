@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projeto Retrabalho
 // @namespace    https://erp.osirnet.com.br/
-// @version      2.0.2
+// @version      2.0.3
 // @description  Registrar retrabalhos no ERP Osirnet (Técnico x Relacionamento)
 // @author       Alisson Guerreiro
 // @match        https://erp.osirnet.com.br/ui/*
@@ -263,7 +263,9 @@
     if (!v) v = lista.filter(r => r.beginningGeopositionLatitude != null).sort(recente)[0];
     if (!v) return null;
     const time = (v.team && v.team.name) || '';
-    const empresa = time && !/^\s*CCO\b/i.test(time) ? time.replace(/^\s*COP\s+/i, '').trim() : '';
+    // 2.0.3: times internos (Faturamento, Suporte...) não são terceirizada
+    const interno = /faturamento|relacionamento|suporte|\bsac\b|\bnoc\b|comercial|vendas|financeiro|cobran[cç]a|encerramento/i.test(time);
+    const empresa = time && !interno && !/^\s*CCO\b/i.test(time) ? time.replace(/^\s*COP\s+/i, '').trim() : '';
     return { nome: v.person.name + (empresa ? ' (' + empresa + ')' : ''), relato: textoDeHtml(v.description) };
   }
 
