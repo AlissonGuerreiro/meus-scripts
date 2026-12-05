@@ -19,6 +19,9 @@
   - NOVO: "Contrato - Ativação de Wi-fi Mesh" tem regra própria (não é mais tratada como
     ativação completa). Só aparece UM cartão: verificar se o mesh foi feito e se o serviço
     foi incluído no contrato. Não avisa chip / telefonia / plano.
+  - ZTE F6600 segue a mesma regra da F6201B (ONT que autentica): Wi-Fi Pro / mesh precisa
+    só dela + 1 roteador.
+  - TCHENET (empresa comprada pela Osir) conta como técnico da CASA, não terceirizada.
   - CORRIGIDO: time interno (ex.: "Faturamento") era tratado como TERCEIRIZADA, e aparecia
     "FATURAMENTO NÃO FAZ — ABRIR RETORNO". Agora times internos ficam de fora
     (lista em TIMES_INTERNOS). Terceira continua sendo time sem "CCO" que não é interno.
@@ -347,7 +350,7 @@
         ENTERPRISE_LIMITE_MB_RB_PEQUENA: 500,
         // Time do técnico: começa com "CCO" = técnico da CASA. Outro (ARCA, Aliança, VH...) = TERCEIRIZADA.
         // Terceirizada não faz Wi-Fi Pro / Enterprise / chip / fone: o aviso vira "abrir RETORNO".
-        TIME_CASA: /^\s*CCO\b/i,
+        TIME_CASA: /^\s*CCO\b|tchenet/i,   // Tchenet foi comprada pela Osir: técnicos são da casa (3.9.4)
         // Times INTERNOS (não são técnico da casa, mas também NÃO são terceirizada) (3.9.4)
         TIMES_INTERNOS: /faturamento|relacionamento|suporte|\bsac\b|\bnoc\b|comercial|vendas|financeiro|cobran[cç]a|encerramento/i,
         SERVICOS_QUE_TERCEIRA_NAO_FAZ: ['wifiPro', 'wifiEnterprise', 'osirMovel', 'osirFone'],
@@ -362,12 +365,12 @@
         // Palavras que indicam ROTEADOR na carga (título do patrimônio)
         PALAVRAS_ROTEADOR: ['ROTEADOR', 'ROUTER', 'MESH', 'H3601', 'WS7001', 'ARCHER', 'DECO', 'TWIBI', 'ROT '],
         // ONU/ONT na carga (para saber se é bridge ou roteador)
-        PALAVRAS_ONU: ['ONU', 'ONT', 'MODEM', 'HG8010', 'HG 8010', 'F601', 'F6201', 'EG8145', '8145', 'EKTECH', 'RAISECOM'],
+        PALAVRAS_ONU: ['ONU', 'ONT', 'MODEM', 'HG8010', 'HG 8010', 'F601', 'F6201', 'EG8145', '8145', 'EKTECH', 'RAISECOM', 'F6600', '6600'],
         // ONU que AUTENTICA (faz o papel de roteador controlador):
         // com mesh / Wi-Fi Pro precisa de só MAIS 1 roteador (o agente).
         // Todas as outras ONUs trabalham como BRIDGE -> precisam de 2 roteadores
         // (um controlador + o mesh/pró como agente).
-        PALAVRAS_ONU_ROTEADOR: ['F6201B'],
+        PALAVRAS_ONU_ROTEADOR: ['F6201B', 'F6600', '6600'],
         // Qual tipo de retrabalho cada aviso sugere (nome igual ao da planilha)
         //   da CASA = culpa do técnico (Retrabalho Técnico)
         TIPO_POR_AVISO: {
@@ -1487,7 +1490,8 @@
         if (patrimonios && !ehEnterprise && !terceira && estadoOS.itens.some(i => i.id === 'wifiPro')) {
             const tem = (p, lista) => lista.some(w => normalizarItem(p.titulo + ' ').includes(normalizarItem(w)));
             const ativos = patrimonios.filter(p => p.ativo);
-            const onus = ativos.filter(p => tem(p, CFG.PALAVRAS_ONU) && !tem(p, CFG.PALAVRAS_ROTEADOR));
+            // ONT que autentica conta como ONU mesmo se o título tiver "ROUTER" (3.9.4)
+            const onus = ativos.filter(p => tem(p, CFG.PALAVRAS_ONU_ROTEADOR) || (tem(p, CFG.PALAVRAS_ONU) && !tem(p, CFG.PALAVRAS_ROTEADOR)));
             const rots = ativos.filter(p => tem(p, CFG.PALAVRAS_ROTEADOR) && !onus.includes(p));
             const onuRot = onus.some(p => tem(p, CFG.PALAVRAS_ONU_ROTEADOR));
             const minimo = onuRot ? CFG.MIN_ROTEADORES_WIFIPRO_ONU_ROT : CFG.MIN_ROTEADORES_WIFIPRO;

@@ -265,7 +265,8 @@
     const time = (v.team && v.team.name) || '';
     // 2.0.3: times internos (Faturamento, Suporte...) não são terceirizada
     const interno = /faturamento|relacionamento|suporte|\bsac\b|\bnoc\b|comercial|vendas|financeiro|cobran[cç]a|encerramento/i.test(time);
-    const empresa = time && !interno && !/^\s*CCO\b/i.test(time) ? time.replace(/^\s*COP\s+/i, '').trim() : '';
+    // Tchenet foi comprada pela Osir: técnicos da casa
+    const empresa = time && !interno && !/^\s*CCO\b|tchenet/i.test(time) ? time.replace(/^\s*COP\s+/i, '').trim() : '';
     return { nome: v.person.name + (empresa ? ' (' + empresa + ')' : ''), relato: textoDeHtml(v.description) };
   }
 
