@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Osir - Assistente de Provisionamento
 // @namespace    http://tampermonkey.net/
-// @version      8.5.0
+// @version      8.5.1
 // @description  Provisionamento - Fila e Contrato (Versão Rústica)
 // @author       Alisson Guerreiro
 // @match        https://atendimento.osir.net.br/inviabilidade/huawei/filaProvisionamento.php
@@ -19,8 +19,8 @@
 
     // ============ CONFIG ============
     const CFG = {
-        DEBUG: true,
-        VERSAO: '8.4.0',
+        DEBUG: false,
+        VERSAO: '8.5.1',
         URL_ATENDIMENTO: 'filaProvisionamento.php',
         URL_CONTRATO: 'authentication_contracts/contract_panel',
         URL_OPERACAO: '/legacy/operations/',
@@ -43,7 +43,7 @@
             alturaMin: 250,
             alturaMax: 750,
             alturaPadrao: 750,
-            fonteMin: 16,
+            fonteMin: 12,
             fonteMax: 30,
             fontePadrao: 14,
             passo: 15
@@ -76,6 +76,12 @@
 
     function delay(ms) {
         return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function escaparHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     const storage = {
@@ -888,8 +894,8 @@
         const info = document.createElement('div');
         info.style.cssText = 'background:#f8fafc;padding:6px 10px;border-radius:6px;margin-bottom:10px;border:1px solid #e2e8f0;';
         info.innerHTML = `
-            <div style="font-weight:700;color:#1f2937;">📌 #${contratoId}</div>
-            <div style="color:#4b5563;font-size:10px;">${cliente}</div>
+            <div style="font-weight:700;color:#1f2937;">📌 #${escaparHtml(contratoId)}</div>
+            <div style="color:#4b5563;font-size:10px;">${escaparHtml(cliente)}</div>
         `;
         janela.appendChild(info);
 
@@ -1005,6 +1011,7 @@
                 border-radius:4px;cursor:pointer;font-size:11px;font-weight:700;
                 flex:1;min-width:50px;
             `;
+            if (fn === atualizarMesclar) btn.className = 'btn-atualizar';   // usado no feedback "✅ OK"
             btn.onclick = fn;
             botoesDiv.appendChild(btn);
         });
@@ -1085,7 +1092,7 @@
 
     // ============ FUNÇÕES DA JANELA ESQUERDA ============
     function identificarTipo(texto) {
-        const modelos = ['Huawei Bridge', 'ZTE Bridge', 'Raisecom Bridge', 'Huawei Router', 'ZTE Router', 'Ektech Bridge'];
+        const modelos = ['Huawei Bridge', 'ZTE Bridge', 'Raisecom Bridge', 'Huawei Router', 'ZTE Router', 'Raisecom Router', 'Ektech Bridge'];
         if (modelos.some(m => texto.includes(m))) return 'modelo';
         if (texto.startsWith('SN:')) return 'serial';
         if (texto.includes('Cliente Wifi Pro')) return 'wifi_pro';
@@ -1238,15 +1245,17 @@
         // ===== MARCAR OPÇÕES AUTOMATICAMENTE =====
 
         // 1. Detectar Modelo
+        // ids iguais aos dos botões de rádio (8.5.1: antes tinham "modelo-" na frente e nunca marcavam)
+        // "(Des.)" vem antes de "Raisecom Bridge" para não ser confundido com ele
         const modelosMap = {
-            'Huawei Router': 'modelo-huawei-router',
-            'Huawei Bridge': 'modelo-huawei-bridge',
-            'Ektech Bridge': 'modelo-ektech-bridge',
-            'Raisecom Router': 'modelo-raisecom-router',
-            'Raisecom Bridge': 'modelo-raisecom-bridge',
-            'Raisecom Bridge (Des.)': 'modelo-raisecom-bridge-desativada',
-            'ZTE Bridge': 'modelo-zte-bridge',
-            'ZTE Router': 'modelo-zte-router'
+            'Huawei Router': 'huawei-router',
+            'Huawei Bridge': 'huawei-bridge',
+            'Ektech Bridge': 'ektech-bridge',
+            'Raisecom Router': 'raisecom-router',
+            'Raisecom Bridge (Des.)': 'raisecom-bridge-desativada',
+            'Raisecom Bridge': 'raisecom-bridge',
+            'ZTE Bridge': 'zte-bridge',
+            'ZTE Router': 'zte-router'
         };
 
         let modeloEncontrado = false;
@@ -1477,7 +1486,7 @@
                     <input type="checkbox" ${p.manter ? 'checked' : ''}
                            onchange="window.toggleManter(${p.id})" style="margin-right:6px;">
                     <span style="margin-right:4px;">${icone}</span>
-                    <span style="flex:1;font-size:11px;font-family:monospace;word-break:break-all;">${p.texto}</span>
+                    <span style="flex:1;font-size:11px;font-family:monospace;word-break:break-all;">${escaparHtml(p.texto)}</span>
                     <button onclick="window.removerParte(${p.id})"
                             style="background:#f44336;color:#fff;border:none;border-radius:3px;padding:0 6px;cursor:pointer;">✕</button>
                 </div>

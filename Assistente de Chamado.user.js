@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Osir - Assistente de Chamado
 // @namespace    http://tampermonkey.net/
-// @version      3.9.4
+// @version      3.9.5
 // @description  Alertas de serviços da OS e auditor de estoque (sem trava)
 // @author       Alisson Guerreiro
 // @homepage     https://github.com/AlissonGuerreiro/meus-scripts
@@ -14,6 +14,10 @@
 // ==/UserScript==
 
 /*
+
+  O QUE MUDOU NA 3.9.5
+  - CORRIGIDO: se a memória da aba (sessionStorage) estivesse corrompida, o script parava
+    de funcionar inteiro ao abrir. Agora ignora a lista estragada e segue.
 
   O QUE MUDOU NA 3.9.4
   - NOVO: "Contrato - Ativação de Wi-fi Mesh" tem regra própria (não é mais tratada como
@@ -280,7 +284,7 @@
 
     // ============ CONFIG (pode mexer aqui) ============
     const CFG = {
-        VERSAO: '3.9.4',
+        VERSAO: '3.9.5',
         CICLO: 1500,            // de quanto em quanto tempo confere a tela (ms)
         DEBUG: false,           // true = mostra mensagens no console
 
@@ -1060,7 +1064,6 @@
         return j.response;
     }
 
-    // Técnico = atendimento com GPS (visita em campo), o mais recente
     // Técnico = quem ENCAMINHOU a OS para o COP Encerramentos (com ou sem GPS).
     // Reserva: o atendimento mais recente com GPS.
     function acharVisita(reports) {
@@ -1180,8 +1183,11 @@
     // "Solicitação vinculada criada com sucesso" apareceu? -> rebusca e abre o formulário
     let esperandoPendencia = 0;          // até quando (ms) esperar a pendência nova aparecer
     let ultimoAvisoCriada = 0;
-    const pendenciasOferecidas = new Set(JSON.parse(sessionStorage.getItem('osir_pend_oferecidas') || '[]'));
-    const pendenciasRegistradas = new Set(JSON.parse(sessionStorage.getItem('osir_pend_registradas') || '[]'));
+    function listaDaAba(chave) {
+        try { const l = JSON.parse(sessionStorage.getItem(chave) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+    }
+    const pendenciasOferecidas = new Set(listaDaAba('osir_pend_oferecidas'));
+    const pendenciasRegistradas = new Set(listaDaAba('osir_pend_registradas'));
     document.addEventListener('osir:retrabalho-enviado', ev => {
         try {
             const d = JSON.parse(ev.detail || '{}');

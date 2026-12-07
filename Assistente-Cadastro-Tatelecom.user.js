@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Assistente de Cadastro Tatelecom
-// @namespace    https://github.com/SEU-USUARIO/assistente-cadastro-tatelecom
-// @version      2.5.0
+// @namespace    https://github.com/AlissonGuerreiro/meus-scripts
+// @version      2.5.1
 // @description  Copia dados do ERP, preenche automaticamente no Tatelecom e gera máscara de portabilidade
-// @author       SEU-NOME
+// @author       Alisson Guerreiro
 // @match        https://erp.osirnet.com.br/*
 // @match        http://sistema.tatelecom.com.br/*
 // @match        https://sistema.tatelecom.com.br/*
@@ -36,6 +36,14 @@
     // ============================================
     // LOG APENAS NO CONSOLE
     // ============================================
+    const VERSAO = '2.5.1';
+
+    function escaparHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     function log(mensagem, tipo = 'info') {
         const emojis = { success: '✅', error: '❌', warning: '⚠️', info: 'ℹ️' };
         console.log(`${emojis[tipo] || 'ℹ️'} ${mensagem}`);
@@ -706,9 +714,9 @@ Ciente da Data Prevista? SIM (X) NÃO ( )`;
             border-left: 4px solid #1976d2;
         `;
         infoCliente.innerHTML = `
-            <strong>👤 ${dados?.nome || 'Cliente'}</strong>
-            ${dados?.telefone ? ` | 📱 ${dados.telefone}` : ''}
-            ${dados?.iccid ? ` | 🆔 ICCID: ${dados.iccid.substring(0, 10)}...` : ''}
+            <strong>👤 ${escaparHtml(dados?.nome || 'Cliente')}</strong>
+            ${dados?.telefone ? ` | 📱 ${escaparHtml(dados.telefone)}` : ''}
+            ${dados?.iccid ? ` | 🆔 ICCID: ${escaparHtml(dados.iccid.substring(0, 10))}...` : ''}
         `;
 
         const textarea = document.createElement('textarea');
@@ -981,7 +989,6 @@ Ciente da Data Prevista? SIM (X) NÃO ( )`;
     // INJETAR BOTÕES TATELEÇOM
     // ============================================
     function injetarBotoesTatelecom() {
-        log('Procurando elementos do Tatelecom...', 'info');
 
         const cpfInput = document.querySelector('#input_cpf') ||
                         document.querySelector('input[wire\\:model*="cpf"]') ||
@@ -1012,10 +1019,7 @@ Ciente da Data Prevista? SIM (X) NÃO ( )`;
             log('Botão CPF injetado', 'success');
         }
 
-        if (document.getElementById('container-automacao-tatelecom')) {
-            log('Container de automação já existe', 'info');
-            return;
-        }
+        if (document.getElementById('container-automacao-tatelecom')) return;
 
         let form = document.querySelector('form[wire\\:submit*="salvar"]');
         if (!form) {
@@ -1035,10 +1039,7 @@ Ciente da Data Prevista? SIM (X) NÃO ( )`;
         const temNome = document.querySelector('#input_nome') ||
                        document.querySelector('input[wire\\:model*="nome"]') ||
                        document.querySelector('input[name*="nome"]');
-        if (!temNome && !form) {
-            log('Tela de cadastro não detectada', 'warning');
-            return;
-        }
+        if (!temNome && !form) return;   // não é a tela de cadastro
 
         log('Injetando botão "Preenchimento Completo"...', 'info');
 
@@ -1183,10 +1184,18 @@ Ciente da Data Prevista? SIM (X) NÃO ( )`;
     // ============================================
     // INICIAR
     // ============================================
+    // Junta as mudanças da página e confere no máximo a cada 300 ms
+    // (antes rodava a cada mudança da tela, centenas de vezes por segundo no ERP)
+    let agendado = false;
     const observer = new MutationObserver(() => {
-        if (isERP) injetarBotaoERP();
-        if (isTatelecom) injetarBotoesTatelecom();
-        if (isHistorico) injetarBotaoPortabilidade();
+        if (agendado) return;
+        agendado = true;
+        setTimeout(() => {
+            agendado = false;
+            if (isERP) injetarBotaoERP();
+            if (isTatelecom) injetarBotoesTatelecom();
+            if (isHistorico) injetarBotaoPortabilidade();
+        }, 300);
     });
 
     observer.observe(document.body, { childList: true, subtree: true });
@@ -1206,9 +1215,6 @@ Ciente da Data Prevista? SIM (X) NÃO ( )`;
         }
     }, 3000);
 
-    console.log('🚀 Assistente de Cadastro Tatelecom v1.4.0 carregado!');
-    console.log('📌 Modo:', isERP ? 'ERP' : isTatelecom ? 'Tatelecom' : isHistorico ? 'Histórico' : 'Outro');
-    console.log('🔇 Sem notificações - feedback visual nos botões');
-    console.log('📊 Logs disponíveis no console (F12)');
+    console.log(`🚀 Assistente de Cadastro Tatelecom v${VERSAO} carregado! Modo:`, isERP ? 'ERP' : isTatelecom ? 'Tatelecom' : isHistorico ? 'Histórico' : 'Outro');
 
 })();

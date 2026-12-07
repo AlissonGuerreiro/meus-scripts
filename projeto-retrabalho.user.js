@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Projeto Retrabalho
 // @namespace    https://erp.osirnet.com.br/
-// @version      2.0.3
+// @version      2.0.4
 // @description  Registrar retrabalhos no ERP Osirnet (Técnico x Relacionamento)
 // @author       Alisson Guerreiro
 // @match        https://erp.osirnet.com.br/ui/*
@@ -24,24 +24,8 @@
   // ============================================================
   const API_URL = 'https://script.google.com/macros/s/AKfycbwbzUOFp8iZkM1Rq04LPnEPWiL3_ixgZAP4N3Ugs-FLOG22FIoiYB1P2vbxe5TzjjU1uQ/exec';   // planilha OFICIAL
   const API_TOKEN = 'ddc8394b-7d80-489e-8ba1-c665d78ded3b';
-  const VERSAO_SCRIPT = '2.0.1';
-
-  // ===== ESPELHO NA PLANILHA OFICIAL (até o dia 30) =====
-  // Cada registro feito pelo formulário vai para a planilha de TESTE (completa, colunas L–P)
-  // E TAMBÉM para a OFICIAL (A–K, igual ao script antigo) -> os indicadores atuais continuam.
-  // A oficial ignora os campos novos. No dia 1, isto sai (o script oficial vira este).
-  const ESPELHAR_OFICIAL = false;   // 2.0.0: o script oficial grava direto na oficial (espelho desligado)
-  const API_URL_OFICIAL = 'https://script.google.com/macros/s/AKfycbwbzUOFp8iZkM1Rq04LPnEPWiL3_ixgZAP4N3Ugs-FLOG22FIoiYB1P2vbxe5TzjjU1uQ/exec';
-  // Pendência (gravada sozinha ou pelo 📝 do cartão) não entra na oficial
-  // (hoje pendência não conta no indicador).
-  // Mude para true se a gestão quiser que conte já.
-  const ESPELHAR_PENDENCIA_AUTO = false;
-  // A planilha OFICIAL (v1) não conhece os tipos novos: recusaria o registro.
-  // Para ela vai o nome antigo (os indicadores de lá seguem como hoje).
-  const TIPO_PARA_OFICIAL = { 'Chip COP': 'Chip', 'Wifi-Pro COP': 'Wifi-Pro', 'Chip Terceira': 'Chip', 'Wifi-Pro Terceira': 'Wifi-Pro' };
-  function payloadOficial(p) {
-    return TIPO_PARA_OFICIAL[p.tipo] ? Object.assign({}, p, { tipo: TIPO_PARA_OFICIAL[p.tipo] }) : p;
-  }
+  // Vai para a planilha (coluna versão) e para o Assistente: manter igual ao @version
+  const VERSAO_SCRIPT = '2.0.4';
 
   // Usada só se o servidor não responder E não houver lista guardada.
   // A lista oficial fica no Code.gs (TIPOS).
@@ -809,30 +793,15 @@
 
     const liberar = () => { btn.disabled = false; btn.textContent = 'Enviar'; };
 
-    // pendência (automática ou pelo 📝) só vai para a oficial se ESPELHAR_PENDENCIA_AUTO = true
-    const vaiOficial = ESPELHAR_OFICIAL && !(payload.sugestao === 'pendencia' && !ESPELHAR_PENDENCIA_AUTO);
-    Promise.all([
-      postar(API_URL, payload),
-      vaiOficial ? postar(API_URL_OFICIAL, payloadOficial(payload)) : Promise.resolve(null)
-    ]).then(([teste, oficial]) => {
-      // O que manda é a OFICIAL (alimenta o indicador). Teste é para conferir o script novo.
-      const okTeste = teste.ok, okOficial = !vaiOficial || (oficial && oficial.ok);
-      if (okOficial && (okTeste || vaiOficial)) {
+    postar(API_URL, payload).then(r => {
+      if (r.ok) {
         marcarEnviado(protocolo, tipo);
-        const partes = [];
-        if (vaiOficial) partes.push(oficial.dup ? `oficial já tinha (${oficial.id})` : `oficial ${oficial.id}`);
-        partes.push(okTeste ? (teste.dup ? `já tinha ${tipo} neste protocolo (${teste.id})` : `${teste.id}`) : 'FALHOU');
-        mostrarToast(`✅ Registrado${teste.resp ? ' (Retrabalho ' + teste.resp + ')' : ''}: ${partes.join(' · ')}`, okTeste ? 'ok' : 'info');
-        document.dispatchEvent(new CustomEvent('osir:retrabalho-enviado', { detail: JSON.stringify({ protocolo, tipo, id: teste.id || (oficial && oficial.id), pendencia: payload.pendencia }) }));
+        const quanto = r.dup ? `já tinha ${tipo} neste protocolo (${r.id})` : `${r.id}`;
+        mostrarToast(`✅ Registrado${r.resp ? ' (Retrabalho ' + r.resp + ')' : ''}: ${quanto}`, 'ok');
+        document.dispatchEvent(new CustomEvent('osir:retrabalho-enviado', { detail: JSON.stringify({ protocolo, tipo, id: r.id, pendencia: payload.pendencia }) }));
         fecharModal();
-      } else if (!vaiOficial) {
-        mostrarToast('❌ ' + (teste.msg || 'Erro desconhecido'), 'erro');
-        liberar();
       } else {
-        // oficial falhou: deixa o formulário aberto para tentar de novo
-        // (reenviar não duplica: os dois servidores ignoram registro repetido em 10 min)
-        mostrarToast('❌ Não gravou na planilha OFICIAL: ' + (oficial && oficial.msg || 'erro') +
-          (okTeste ? ' (a de teste gravou). Clique em Enviar de novo.' : ''), 'erro');
+        mostrarToast('❌ ' + (r.msg || 'Erro desconhecido'), 'erro');
         liberar();
       }
     });
@@ -850,7 +819,7 @@
     })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(resp => resp && resp.success
-        ? { ok: true, dup: !!resp.duplicado, vinc: !!resp.vinculado, id: resp.id, resp: resp.responsavel || '', msgDup: resp.message || '' }
+        ? { ok: true, dup: !!resp.duplicado, vinc: !!resp.vinculado, id: resp.id, resp: resp.responsavel || '' }
         : { ok: false, msg: (resp && resp.message) || 'erro desconhecido' })
       .catch(err => {
         console.error('[Retrabalho] Erro no envio para', url, err);
@@ -925,11 +894,7 @@
           motivo: (d.motivo || 'Pendência ' + pend) + ' (não consegui registrar sozinho: confira e envie)' });
         return;
       }
-      const [t, o] = await Promise.all([
-        postar(API_URL, payload),
-        ESPELHAR_OFICIAL && ESPELHAR_PENDENCIA_AUTO ? postar(API_URL_OFICIAL, payloadOficial(payload)) : Promise.resolve(null)
-      ]);
-      if (o && !o.ok) mostrarToast('⚠ Pendência não foi para a planilha OFICIAL: ' + o.msg, 'erro');
+      const t = await postar(API_URL, payload);
       const resp = t.ok ? { success: true, duplicado: t.dup, vinculado: t.vinc, id: t.id, responsavel: t.resp } : { success: false, message: t.msg };
       if (resp && resp.success) {
         marcarEnviado(payload.protocolo, payload.tipo);

@@ -1,12 +1,9 @@
 // ==UserScript==
 // @name         Osir - Aproprias
 // @namespace    https://github.com/AlissonGuerreiro/meus-scripts
-// @version      8.5
-// @description  Painel com loop, play, pause - Versão Super Rápida (0.5s)
-// @author       AlissonGuerreiro
-// @match        https://erp.osirnet.com.br/ui/*/legacy/operations/*
-// @match        https://erp.osirnet.com.br/legacy/operations/*
-// @match        *://*.osirnet.com.br/ui/*/legacy/operations/*
+// @version      8.5.1
+// @description  Painel com loop, play, pause para apropriar "Sem Atendente / COP Encerramentos"
+// @author       Alisson Guerreiro
 // @match        *://*.osirnet.com.br/*
 // @grant        none
 // @run-at       document-end
@@ -436,7 +433,6 @@
             arrastando = false;
         });
 
-        painel.appendChild(botoesDiv);
         document.body.appendChild(painel);
         console.log('✅ Painel Super Rápido criado!');
         console.log(`⏱️ Delays: ${DELAYS.APOS_SELECIONAR/1000}s / ${DELAYS.APOS_CLICAR/1000}s / ${DELAYS.APOS_CONFIRMAR/1000}s`);
@@ -445,8 +441,14 @@
     }
 
     // ===== INICIALIZA =====
+    // Confere no máximo a cada 500 ms (antes rodava a cada mudança da página)
     iniciarPainel();
-    const observador = new MutationObserver(() => iniciarPainel());
+    let agendado = false;
+    const observador = new MutationObserver(() => {
+        if (agendado) return;
+        agendado = true;
+        setTimeout(() => { agendado = false; iniciarPainel(); }, 500);
+    });
     observador.observe(document.documentElement, { childList: true, subtree: true });
 
 })();
